@@ -1,9 +1,9 @@
 # CU Student Portal
 
-Offline-first Android companion for Chandigarh University students — attendance with
-safe-to-miss prediction, timetable, marks performance radar, results/CGPA, and
-local modules for messages, date sheet, leaves, notices, fees, hostel & mess and
-a digital ID reference card.
+An offline-first Android companion for Chandigarh University students — attendance
+with safe-to-miss prediction, timetable, marks performance radar, results/CGPA,
+and local modules for messages, date sheet, leaves, notices, fees, hostel & mess,
+and a digital ID reference card. Everything in one app, always available offline.
 
 > **Unofficial student companion. Not affiliated with Chandigarh University / CUIMS.**
 
@@ -13,61 +13,122 @@ a digital ID reference card.
 |---|---|---|---|---|
 | ![Login](docs/screenshots/login.png) | ![Home](docs/screenshots/home.png) | ![TimeTable](docs/screenshots/timetable.png) | ![Marks](docs/screenshots/marks.png) | ![Result](docs/screenshots/result.png) |
 
-## Install (sideload)
-
-1. Download `CU-Student-Portal-v1.apk` from the GitHub Release.
-2. On the phone, open the APK and allow **Install unknown apps** for your browser/file manager when Android asks.
-3. Install. Requires **Android 14 (API 34) or newer**.
-4. The APK is debug-signed (sideload build), so Play Protect may ask for confirmation — this is expected for non-Play-Store builds.
-
-## Login & sync (how it works, honestly)
-
-- Tap **Login with CUIMS**. The app opens the **official CUIMS portal**
-  (`uims.cuchd.in` / `students.cuchd.in`) inside an in-app WebView.
-- **You type your UID, password and captcha on the official page.** This app
-  never reads, stores or transmits password fields, never solves captcha and
-  never auto-submits credentials. The session cookie stays in the WebView.
-- After login, open your Attendance / Timetable / Marks page in the portal and
-  tap **Sync my data from this page**. The app reads the visible tables
-  (read-only), shows a **review screen**, and only imports after you confirm.
-- Fallbacks: paste portal page text, manual entry, or demo data.
-- Limits: extraction depends on the CUIMS page layout; if the portal changes,
-  use paste/manual. Sessions expire — just log in again in the WebView.
-  There is no background auto-sync and no server: **all data lives in a local
-  Room (SQLite) database on your phone** (see [DATABASE.md](DATABASE.md)).
+*Screenshots use generic demo data.*
 
 ## Features
 
-- **Home** — profile, course/mentor card, CGPA hide toggle, 8 quick actions,
-  subject cards with attendance ring (target tick), safe-to-miss / must-attend
-  pill, attended/total, last-5 class dots, filter & sort.
-- **Prediction** — can-miss / must-attend math, forecast slider (75% basic,
-  90% DCPD targets, configurable).
-- **TimeTable** — Mon–Sat day pills with class counts, teacher + E-code,
-  group, Lecture/Tutorial/Practical pills, time, block/room, full CRUD.
-- **Marks** — performance radar (tap a point), subjects/exams chips,
-  expandable per-subject exam lists, assessments CRUD.
-- **Result** — semester selector, grades, SGPA/CGPA progression.
-- **Modules** — Messages, Date Sheet (countdown), Leaves, Notices, Fees
-  (total/paid/due), Hostel & Mess, ID Card reference — all local CRUD.
-- Dark ink theme + warm paper light theme, Inter typography, spring motion,
-  haptics, edge-to-edge, accessibility labels.
-- Backup export/import (versioned JSON) via the system file picker.
+- **Login-first, official portal** — "Login with CUIMS" opens the official
+  CUIMS page (`uims.cuchd.in` / `students.cuchd.in`) inside the app. You enter
+  your UID, password and captcha **on the official page**; the app never reads,
+  stores or transmits your password.
+- **Sync with review** — after login, open your Attendance / Timetable / Marks
+  page in the portal and tap "Sync my data from this page". The app reads the
+  visible tables (read-only), shows a review screen, and imports only after you
+  confirm. Paste-text import, manual entry and demo data are built-in fallbacks.
+- **Home** — greeting and profile, course/mentor card, CGPA hide toggle, and
+  8 quick-action modules: Messages, Prediction, Date Sheet, Leaves, Notices,
+  Fees, Hostel & Mess, ID Card — all working local modules, no dead buttons.
+- **Subject cards** — animated attendance ring with target tick, "Safe to miss
+  N classes" / must-attend pill, attended/total, last-5 class dots, filter & sort.
+- **Prediction** — can-miss / must-attend calculation per subject and overall,
+  with a forecast slider. Targets default to 75% for basic subjects and 90%
+  for DCPD subjects, and are configurable in Settings.
+- **TimeTable** — Mon–Sat day pills with per-day class counts, class cards with
+  teacher name + E-code, group (GP-A/GP-All), Lecture/Tutorial/Practical/Lab
+  type pill, time range and block/room. Full add/edit/delete.
+- **Marks** — performance radar with average pill (tap a point for detail),
+  subjects/exams summary chips, expandable per-subject exam lists.
+- **Result** — semester selector, grades, SGPA/CGPA progression across semesters.
+- **Offline-first database** — Room (SQLite) is the single source of truth.
+  Screens render instantly from local data with no loading spinners; sync
+  updates the UI reactively in the background. See [DATABASE.md](DATABASE.md).
+- **Design** — muted academic palette (deep petrol teal + warm amber on ink),
+  Inter typography, spring-based motion, haptics, edge-to-edge layout,
+  dark ink theme and warm paper light theme.
+- **Backup** — export/import your full data as versioned JSON through the
+  system file picker.
+
+## Download & install
+
+1. Download `CU-Student-Portal-v1.apk` from the
+   [GitHub Release](https://github.com/AryanChauhan4547/cu-student-portal/releases).
+2. Open the APK on your phone and allow **Install unknown apps** for your
+   browser/file manager when Android asks.
+3. Install and open the app. **Android 14 (API 34) or newer is required.**
+4. The APK is debug-signed (a sideload build, not a Play Store build), so
+   Play Protect may ask for confirmation — that is expected.
+
+## How login & sync work
+
+1. Open the app → Login screen → tap **Login with CUIMS**.
+2. The **official CUIMS portal** opens inside the app. Enter your UID,
+   password and captcha there, exactly as you would in a browser.
+3. In the portal, open your **Attendance** page and tap
+   **Sync my data from this page**.
+4. Review what was found (subjects, attended/total, targets) and confirm
+   the import. Your Home screen now shows your real subjects.
+5. Repeat on the **Timetable** and **Marks** pages.
+6. From then on the app works fully offline from its local database.
+   Re-sync whenever you want fresh numbers; if the portal session expires,
+   just log in again in the app.
+
+## Privacy & security
+
+- **Your password is never handled by this app.** It is typed into the
+  official CUIMS page and goes directly to the university. The app does not
+  read, store, autofill or transmit password fields, does not solve captcha,
+  and does not automate login.
+- **No server, no account, no analytics, no ads.** All academic data lives in
+  a local database on your phone. Nothing is uploaded anywhere.
+- Sync is read-only and user-initiated: it reads the tables visible on the
+  portal page you opened, and nothing is imported without your review.
+- The only network destination the app opens is the official portal domain
+  (`cuchd.in`). Backups leave the phone only when you export them yourself.
+
+## Tech stack
+
+- **Kotlin** + **Jetpack Compose** (Material 3), single-activity architecture
+- **Room** (SQLite) offline-first database with Flow-based reactive UI
+- **DataStore** for profile/settings, ViewModel + StateFlow
+- `minSdk 34` (Android 14), `targetSdk`/`compileSdk 36`
+- Unit tests for prediction math and portal parsing; Compose screenshot renders
+
+## Database
+
+Room is the single source of truth: normalized schema with foreign keys,
+indices on hot queries, unique keys for de-duplication, WAL mode, and SQL
+aggregates for attendance percentages, safe-to-miss inputs, radar averages
+and CGPA. Sync merges incrementally — portal totals win, manual records are
+never wiped, and every import records its provenance. Full schema and design
+notes: [DATABASE.md](DATABASE.md).
 
 ## Build from source
 
+Requirements: JDK 17 or 21 and the Android SDK (platform 36).
+
 ```bash
-./gradlew assembleDebug          # debug APK
-./gradlew testDebugUnitTest      # unit tests
+./gradlew assembleDebug        # build the debug APK
+./gradlew testDebugUnitTest    # run unit tests
 ```
 
-- Kotlin + Jetpack Compose (Material 3), Room, DataStore.
-- `minSdk 34` (Android 14), `targetSdk/compileSdk 36`.
-- CI: `.github/workflows/android.yml` builds + tests on every push and uploads
-  the APK artifact. Pushing a `v*` tag runs `release.yml`, which builds the APK
-  and attaches it to a GitHub Release.
+The APK is produced at `app/build/outputs/apk/debug/app-debug.apk`.
+GitHub Actions workflows for CI build/test and tag-based releases are in
+`.github/workflows/`.
 
-## Privacy
+## Roadmap & honest limits
 
-No analytics, no ads, no account, no server. Your academic data never leaves
-the phone except when you export a backup yourself.
+- Sync extraction depends on the CUIMS page layout. If the portal changes its
+  pages, extraction may need an update; paste-text import and manual entry
+  keep working regardless.
+- There is no background auto-sync — syncing is a deliberate tap, so the app
+  never touches the portal without you.
+- The release APK is debug-signed and larger than a Play Store build would be.
+  A signed release build and store publishing are future work.
+- Planned: security pack (domain lock, biometric app lock, encrypted
+  database), richer result analytics, and reminder notifications.
+
+## Disclaimer
+
+CU Student Portal is an independent, unofficial student project. It is not
+affiliated with, endorsed by, or connected to Chandigarh University or CUIMS.
+All portal data belongs to the student and stays on their device.
