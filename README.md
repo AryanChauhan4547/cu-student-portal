@@ -5,7 +5,6 @@ with safe-to-miss prediction, timetable, marks performance radar, results/CGPA,
 and local modules for messages, date sheet, leaves, notices, fees, hostel & mess,
 and a digital ID reference card. Everything in one app, always available offline.
 
-> **Unofficial student companion. Not affiliated with Chandigarh University / CUIMS.**
 
 ## Screenshots
 
@@ -13,7 +12,7 @@ and a digital ID reference card. Everything in one app, always available offline
 |---|---|---|---|---|
 | ![Login](docs/screenshots/login.png) | ![Home](docs/screenshots/home.png) | ![TimeTable](docs/screenshots/timetable.png) | ![Marks](docs/screenshots/marks.png) | ![Result](docs/screenshots/result.png) |
 
-*Screenshots use generic demo data.*
+*Screenshots use generic sample data.*
 
 ## Features
 
@@ -24,7 +23,7 @@ and a digital ID reference card. Everything in one app, always available offline
 - **Sync with review** — after login, open your Attendance / Timetable / Marks
   page in the portal and tap "Sync my data from this page". The app reads the
   visible tables (read-only), shows a review screen, and imports only after you
-  confirm. Paste-text import, manual entry and demo data are built-in fallbacks.
+  confirm. Paste-text import is a built-in fallback; subjects, timetable and attendance can also be edited in-app after login.
 - **Home** — greeting and profile, course/mentor card, CGPA hide toggle, and
   8 quick-action modules: Messages, Prediction, Date Sheet, Leaves, Notices,
   Fees, Hostel & Mess, ID Card — all working local modules, no dead buttons.
@@ -54,7 +53,7 @@ and a digital ID reference card. Everything in one app, always available offline
    [GitHub Release](https://github.com/AryanChauhan4547/cu-student-portal/releases).
 2. Open the APK on your phone and allow **Install unknown apps** for your
    browser/file manager when Android asks.
-3. Install and open the app. **Android 14 (API 34) or newer is required.**
+3. Install and open the app. **Android 10 (API 29) or newer is required.**
 4. The APK is debug-signed (a sideload build, not a Play Store build), so
    Play Protect may ask for confirmation — that is expected.
 
@@ -90,7 +89,7 @@ and a digital ID reference card. Everything in one app, always available offline
 - **Kotlin** + **Jetpack Compose** (Material 3), single-activity architecture
 - **Room** (SQLite) offline-first database with Flow-based reactive UI
 - **DataStore** for profile/settings, ViewModel + StateFlow
-- `minSdk 34` (Android 14), `targetSdk`/`compileSdk 36`
+- `minSdk 29` (Android 10), `targetSdk 35`, `compileSdk 36`
 - Unit tests for prediction math and portal parsing; Compose screenshot renders
 
 ## Database
@@ -118,7 +117,7 @@ GitHub Actions workflows for CI build/test and tag-based releases are in
 ## Roadmap & honest limits
 
 - Sync extraction depends on the CUIMS page layout. If the portal changes its
-  pages, extraction may need an update; paste-text import and manual entry
+  pages, extraction may need an update; paste-text import
   keep working regardless.
 - There is no background auto-sync — syncing is a deliberate tap, so the app
   never touches the portal without you.
@@ -127,8 +126,3 @@ GitHub Actions workflows for CI build/test and tag-based releases are in
 - Planned: security pack (domain lock, biometric app lock, encrypted
   database), richer result analytics, and reminder notifications.
 
-## Disclaimer
-
-CU Student Portal is an independent, unofficial student project. It is not
-affiliated with, endorsed by, or connected to Chandigarh University or CUIMS.
-All portal data belongs to the student and stays on their device.

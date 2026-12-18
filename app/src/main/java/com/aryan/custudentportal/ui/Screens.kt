@@ -49,7 +49,7 @@ import kotlin.math.sin
 
 // ---------- LOGIN ----------
 @Composable
-fun LoginScreen(vm: AppViewModel, onCuimsLogin: () -> Unit, onEnter: () -> Unit) {
+fun LoginScreen(vm: AppViewModel, onCuimsLogin: () -> Unit) {
     val profile by vm.profile.collectAsState()
     var uid by remember(profile.uid) { mutableStateOf(profile.uid) }
     Column(
@@ -59,8 +59,8 @@ fun LoginScreen(vm: AppViewModel, onCuimsLogin: () -> Unit, onEnter: () -> Unit)
     ) {
         Spacer(Modifier.height(56.dp))
         // Original typographic monogram
-        Box(Modifier.size(84.dp).clip(RoundedCornerShape(22.dp)).background(Palette.Teal), contentAlignment = Alignment.Center) {
-            Text("CU", color = Color(0xFFE8E2D6), fontSize = 34.sp, fontWeight = FontWeight.Bold, fontFamily = Inter)
+        Box(Modifier.size(84.dp).clip(RoundedCornerShape(22.dp)).background(Palette.BrandRed), contentAlignment = Alignment.Center) {
+            Text("CU", color = Color.White, fontSize = 34.sp, fontWeight = FontWeight.Bold, fontFamily = Inter)
         }
         Spacer(Modifier.height(20.dp))
         Text("CU Student Portal", style = MaterialTheme.typography.headlineMedium)
@@ -86,17 +86,7 @@ fun LoginScreen(vm: AppViewModel, onCuimsLogin: () -> Unit, onEnter: () -> Unit)
                 Icon(Icons.Filled.Lock, null); Spacer(Modifier.width(8.dp))
                 Text("Login with CUIMS", style = MaterialTheme.typography.labelLarge)
             }
-            Spacer(Modifier.height(10.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedButton(onClick = { vm.saveProfile(profile.copy(loggedIn = true)); onEnter() },
-                    Modifier.weight(1f).height(50.dp), shape = RoundedCornerShape(14.dp)) { Text("Manual mode") }
-                OutlinedButton(onClick = { vm.startDemo(); onEnter() },
-                    Modifier.weight(1f).height(50.dp), shape = RoundedCornerShape(14.dp)) { Text("Try demo") }
-            }
         }
-        Spacer(Modifier.height(24.dp))
-        Text("Unofficial student companion. Not affiliated with\nChandigarh University / CUIMS.",
-            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -131,7 +121,7 @@ fun HomeScreen(vm: AppViewModel, go: (String) -> Unit) {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         item {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(58.dp).clip(CircleShape).background(Palette.Teal)
+                Box(Modifier.size(58.dp).clip(CircleShape).background(Palette.BrandRed)
                     .clickable { photoPicker.launch("image/*") }
                     .semantics { contentDescription = "Profile photo, tap to change" }, contentAlignment = Alignment.Center) {
                     val bmp = remember(profile.photoPath) {
@@ -152,10 +142,6 @@ fun HomeScreen(vm: AppViewModel, go: (String) -> Unit) {
                 IconButton(onClick = { go("subjects") }) { Icon(Icons.Filled.Add, "Add subject") }
                 IconButton(onClick = { go("settings") }) { Icon(Icons.Outlined.Settings, "Settings") }
                 IconButton(onClick = { go("more") }) { Icon(Icons.Filled.Menu, "More") }
-            }
-            if (profile.demo) {
-                Spacer(Modifier.height(10.dp))
-                Pill("Demo data — CUIMS sync karke real data lao", Palette.Amber)
             }
         }
         item {
@@ -209,7 +195,7 @@ fun HomeScreen(vm: AppViewModel, go: (String) -> Unit) {
                                     .clickable { go(dest) }.padding(vertical = 12.dp)
                                     .semantics { contentDescription = label },
                                     horizontalAlignment = Alignment.CenterHorizontally) {
-                                    Icon(icon, null, Modifier.size(26.dp), tint = Palette.TealBright)
+                                    Icon(icon, null, Modifier.size(26.dp), tint = Palette.BrandRedBright)
                                     Spacer(Modifier.height(6.dp))
                                     Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 1)
                                 }
@@ -315,7 +301,7 @@ fun TimetableScreen(vm: AppViewModel, go: (String) -> Unit) {
                 itemsIndexed(dayNames) { i, name ->
                     val d = i + 1; val count = slots.count { it.dayOfWeek == d }
                     val selected = day == d
-                    val bg by animateColorAsState(if (selected) Palette.Teal else MaterialTheme.colorScheme.surface, label = "day")
+                    val bg by animateColorAsState(if (selected) Palette.BrandRed else MaterialTheme.colorScheme.surface, label = "day")
                     Column(Modifier.width(62.dp).clip(RoundedCornerShape(16.dp)).background(bg)
                         .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(16.dp))
                         .clickable { day = d }.padding(vertical = 14.dp),
@@ -458,7 +444,7 @@ fun MarksScreen(vm: AppViewModel, go: (String) -> Unit) {
                     Text("Tap points for details · synced ${relativeTime(lastSync?.at ?: 0)}",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                Pill("${"%.1f".format(avg)}% avg", Palette.TealBright)
+                Pill("${"%.1f".format(avg)}% avg", Palette.BrandRedBright)
                 IconButton(onClick = { go("sync") }) { Icon(Icons.Outlined.Refresh, "Sync from CUIMS") }
             }
         }
@@ -469,7 +455,7 @@ fun MarksScreen(vm: AppViewModel, go: (String) -> Unit) {
                 selected?.let { s ->
                     Spacer(Modifier.height(8.dp))
                     Text("${s.name}: ${"%.1f".format(s.percent)}% (${s.exams} exams)",
-                        style = MaterialTheme.typography.titleMedium, color = Palette.TealBright)
+                        style = MaterialTheme.typography.titleMedium, color = Palette.BrandRedBright)
                 }
             }
         }
@@ -488,7 +474,7 @@ fun MarksScreen(vm: AppViewModel, go: (String) -> Unit) {
                                 style = MaterialTheme.typography.titleMedium)
                             Spacer(Modifier.height(4.dp))
                             Text("${m.exams} exams · ${"%.1f".format(m.percent)}%",
-                                style = MaterialTheme.typography.bodySmall, color = Palette.TealBright)
+                                style = MaterialTheme.typography.bodySmall, color = Palette.BrandRedBright)
                         }
                         Icon(if (expanded == m.subjectId) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, null)
                     }
@@ -543,7 +529,7 @@ fun trimNum(d: Double): String = if (d == d.toLong().toDouble()) d.toLong().toSt
 fun RadarChart(data: List<MarksSummary>, onTap: (MarksSummary) -> Unit) {
     val progress by animateFloatAsState(1f, tween(1000, easing = FastOutSlowInEasing), label = "radar")
     val line = MaterialTheme.colorScheme.outline
-    val fill = Palette.TealBright
+    val fill = Palette.BrandRedBright
     val labelColor = MaterialTheme.colorScheme.onSurfaceVariant
     Box(Modifier.fillMaxWidth().aspectRatio(1.05f)
         .pointerInput(data) {
@@ -625,7 +611,7 @@ fun ResultScreen(vm: AppViewModel, go: (String) -> Unit) {
                         }
                     }
                 }
-                Pill(if (sem == 0) "Sem 0" else "Sem $sem", Palette.TealBright)
+                Pill(if (sem == 0) "Sem 0" else "Sem $sem", Palette.BrandRedBright)
                 Spacer(Modifier.weight(1f))
                 IconButton(onClick = { adding = true }) { Icon(Icons.Filled.Add, "Add result") }
                 IconButton(onClick = { go("sync") }) { Icon(Icons.Outlined.Refresh, "Sync") }
@@ -648,7 +634,7 @@ fun ResultScreen(vm: AppViewModel, go: (String) -> Unit) {
                         }
                         Column(Modifier.weight(1f)) {
                             Text("CGPA", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text("%.2f".format(cgpa), style = MaterialTheme.typography.headlineMedium, color = Palette.TealBright)
+                            Text("%.2f".format(cgpa), style = MaterialTheme.typography.headlineMedium, color = Palette.BrandRedBright)
                         }
                     }
                     // CGPA progression bars
@@ -667,7 +653,7 @@ fun ResultScreen(vm: AppViewModel, go: (String) -> Unit) {
                                     Text("%.2f".format(v), style = MaterialTheme.typography.labelSmall)
                                     Spacer(Modifier.height(4.dp))
                                     Box(Modifier.fillMaxWidth().height((v / 10 * 60).dp.coerceAtLeast(6.dp))
-                                        .clip(RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp)).background(Palette.TealBright))
+                                        .clip(RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp)).background(Palette.BrandRedBright))
                                     Text("S$s", style = MaterialTheme.typography.labelSmall)
                                 }
                             }
@@ -685,7 +671,7 @@ fun ResultScreen(vm: AppViewModel, go: (String) -> Unit) {
                                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             Column(horizontalAlignment = Alignment.End) {
-                                Text(r.grade.ifBlank { "—" }, style = MaterialTheme.typography.titleLarge, color = Palette.TealBright)
+                                Text(r.grade.ifBlank { "—" }, style = MaterialTheme.typography.titleLarge, color = Palette.BrandRedBright)
                                 Text("%.1f pts".format(r.gradePoint), style = MaterialTheme.typography.labelMedium)
                             }
                             IconButton(onClick = { vm.deleteResult(r) }, Modifier.size(36.dp)) {

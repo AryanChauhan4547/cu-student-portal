@@ -11,12 +11,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import com.aryan.custudentportal.R
 
-/* Design system: deep petrol-teal academic primary (calm, institutional, not neon),
-   warm amber used sparingly for highlights, ink/paper neutrals. */
+/* Design system: true dark-black interface with deep CU-red accent (original
+   palette, no official logos/artwork), warm amber sparingly, semantic green/amber. */
 object Palette {
-    val Ink = Color(0xFF101418); val InkCard = Color(0xFF171D23); val InkLine = Color(0xFF242D36)
+    val Ink = Color(0xFF050505); val InkCard = Color(0xFF141414); val InkLine = Color(0xFF2A2A2A)
     val Paper = Color(0xFFF6F1E7); val PaperCard = Color(0xFFFFFCF4); val PaperLine = Color(0xFFE3D9C6)
-    val Teal = Color(0xFF14555A); val TealBright = Color(0xFF2E7D82)
+    val BrandRed = Color(0xFFB3001B); val BrandRedBright = Color(0xFFF2555A)
     val Amber = Color(0xFFC9A227); val AmberSoft = Color(0xFFE3C878)
     val Green = Color(0xFF3E9B6B); val Red = Color(0xFFC0534A); val Orange = Color(0xFFC97E2C)
     val Blue = Color(0xFF4A7FA5)
@@ -30,15 +30,15 @@ val Inter = FontFamily(
 )
 
 private val DarkColors = darkColorScheme(
-    primary = Palette.TealBright, onPrimary = Color.White,
+    primary = Palette.BrandRed, onPrimary = Color.White,
     secondary = Palette.Amber, onSecondary = Palette.Ink,
-    background = Palette.Ink, onBackground = Color(0xFFE9E6DD),
-    surface = Palette.InkCard, onSurface = Color(0xFFE9E6DD),
-    surfaceVariant = Color(0xFF1E262E), onSurfaceVariant = Color(0xFFA7B0B8),
+    background = Palette.Ink, onBackground = Color(0xFFF5F5F5),
+    surface = Palette.InkCard, onSurface = Color(0xFFF5F5F5),
+    surfaceVariant = Color(0xFF1F1F1F), onSurfaceVariant = Color(0xFFB8B8B8),
     outline = Palette.InkLine, error = Palette.Red
 )
 private val LightColors = lightColorScheme(
-    primary = Palette.Teal, onPrimary = Color.White,
+    primary = Palette.BrandRed, onPrimary = Color.White,
     secondary = Color(0xFF9A7B14), onSecondary = Color.White,
     background = Palette.Paper, onBackground = Color(0xFF1C2228),
     surface = Palette.PaperCard, onSurface = Color(0xFF1C2228),

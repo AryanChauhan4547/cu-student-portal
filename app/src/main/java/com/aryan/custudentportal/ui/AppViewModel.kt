@@ -34,25 +34,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun saveProfile(p: Profile) = viewModelScope.launch { prefs.save(p) }
 
-    fun startDemo() = viewModelScope.launch {
-        repo.seedDemo()
-        prefs.save(profile.value.copy(loggedIn = true, demo = true,
-            name = profile.value.name.ifBlank { "Student" },
-            course = profile.value.course.ifBlank { "B.Tech (Demo)" },
-            section = profile.value.section.ifBlank { "Demo Section" }))
-        toast("Demo data loaded")
-    }
 
     fun clearAll() = viewModelScope.launch {
         repo.clearAll()
-        prefs.save(profile.value.copy(demo = false))
+        prefs.save(profile.value)
         toast("All local data cleared")
     }
 
     fun importParsed(r: ParseResult, replace: Boolean, source: String, onDone: (Int) -> Unit = {}) =
         viewModelScope.launch {
             val n = repo.importParsed(r, replace, source)
-            prefs.save(profile.value.copy(loggedIn = true, demo = false))
+            prefs.save(profile.value.copy(loggedIn = true))
             toast("Synced $n records")
             onDone(n)
         }

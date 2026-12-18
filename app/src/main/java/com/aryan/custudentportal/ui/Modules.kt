@@ -136,7 +136,7 @@ fun ModuleScreen(vm: AppViewModel, kind: String, back: () -> Unit) {
                                 if (kind == "datesheet" && item.date.isNotBlank()) countdown(item.date) else ""
                             ).filter { it.isNotBlank() }.joinToString(" · ")
                             if (meta.isNotBlank()) { Spacer(Modifier.height(6.dp))
-                                Text(meta, style = MaterialTheme.typography.labelMedium, color = Palette.TealBright) }
+                                Text(meta, style = MaterialTheme.typography.labelMedium, color = Palette.BrandRedBright) }
                         }
                         IconButton(onClick = { vm.deleteModule(item) }, Modifier.size(36.dp)) {
                             Icon(Icons.Outlined.Delete, "Delete", Modifier.size(18.dp), tint = Palette.Red)
@@ -196,7 +196,7 @@ fun IdCardScreen(vm: AppViewModel, back: () -> Unit) {
         TopBar("ID Card", back)
         PortalCard(Modifier.fillMaxWidth()) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(76.dp).clip(CircleShape).background(Palette.Teal), contentAlignment = Alignment.Center) {
+                Box(Modifier.size(76.dp).clip(CircleShape).background(Palette.BrandRed), contentAlignment = Alignment.Center) {
                     val bmp = remember(profile.photoPath) {
                         if (profile.photoPath.isNotBlank()) BitmapFactory.decodeFile(profile.photoPath) else null }
                     if (bmp != null) Image(bmp.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
@@ -422,11 +422,8 @@ fun SettingsScreen(vm: AppViewModel, back: () -> Unit, go: (String) -> Unit) {
         }
         PortalCard(Modifier.fillMaxWidth()) {
             Text("About", style = MaterialTheme.typography.titleLarge); Spacer(Modifier.height(8.dp))
-            Text("CU Student Portal v1.0 — offline-first student companion. Saara data is phone ke local database me rehta hai; sync sirf tumhare CUIMS login session se, tumhare tap par hota hai.",
+            Text("CU Student Portal v1.1 — offline-first student companion. Saara data is phone ke local database me rehta hai; sync sirf tumhare CUIMS login session se, tumhare tap par hota hai.",
                 style = MaterialTheme.typography.bodyMedium)
-            Spacer(Modifier.height(8.dp))
-            Text("Unofficial student companion. Not affiliated with Chandigarh University / CUIMS.",
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
@@ -451,7 +448,7 @@ fun MoreScreen(vm: AppViewModel, back: () -> Unit, go: (String) -> Unit) {
         ).forEach { (icon, label, dest) ->
             PortalCard(Modifier.fillMaxWidth(), onClick = { go(dest) }) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(icon, null, tint = Palette.TealBright); Spacer(Modifier.width(14.dp))
+                    Icon(icon, null, tint = Palette.BrandRedBright); Spacer(Modifier.width(14.dp))
                     Text(label, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
                     Icon(Icons.Filled.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }

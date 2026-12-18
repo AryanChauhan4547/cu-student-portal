@@ -114,7 +114,7 @@ fun AppRoot(vm: AppViewModel) {
                 fadeIn() + slideInHorizontally { it / 12 } togetherWith fadeOut()
             }, label = "screen") { r ->
                 when {
-                    r == "login" -> LoginScreen(vm, onCuimsLogin = { route = "sync" }, onEnter = { route = "home" })
+                    r == "login" -> LoginScreen(vm, onCuimsLogin = { route = "sync" })
                     r == "home" -> HomeScreen(vm) { route = it }
                     r == "timetable" -> TimetableScreen(vm) { route = it }
                     r == "marks" -> MarksScreen(vm) { route = it }

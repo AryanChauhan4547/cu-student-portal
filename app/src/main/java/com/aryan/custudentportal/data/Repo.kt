@@ -18,7 +18,7 @@ data class Profile(
     val name: String = "", val section: String = "", val course: String = "",
     val mentor: String = "", val uid: String = "", val photoPath: String = "",
     val darkTheme: Boolean = true, val basicTarget: Int = 75,
-    val cgpaHidden: Boolean = false, val loggedIn: Boolean = false, val demo: Boolean = false
+    val cgpaHidden: Boolean = false, val loggedIn: Boolean = false
 )
 
 class Prefs(private val context: Context) {
@@ -29,7 +29,7 @@ class Prefs(private val context: Context) {
             p[stringPreferencesKey("uid")] ?: "", p[stringPreferencesKey("photo")] ?: "",
             p[booleanPreferencesKey("dark")] ?: true, p[intPreferencesKey("target")] ?: 75,
             p[booleanPreferencesKey("cgpaHidden")] ?: false,
-            p[booleanPreferencesKey("loggedIn")] ?: false, p[booleanPreferencesKey("demo")] ?: false
+            p[booleanPreferencesKey("loggedIn")] ?: false
         )
     }
     suspend fun save(p: Profile) = context.ds.edit {
@@ -38,7 +38,7 @@ class Prefs(private val context: Context) {
         it[stringPreferencesKey("uid")] = p.uid; it[stringPreferencesKey("photo")] = p.photoPath
         it[booleanPreferencesKey("dark")] = p.darkTheme; it[intPreferencesKey("target")] = p.basicTarget
         it[booleanPreferencesKey("cgpaHidden")] = p.cgpaHidden
-        it[booleanPreferencesKey("loggedIn")] = p.loggedIn; it[booleanPreferencesKey("demo")] = p.demo
+        it[booleanPreferencesKey("loggedIn")] = p.loggedIn
     }
 }
 
@@ -99,33 +99,6 @@ class Repo(private val db: PortalDb) {
             count
         }
 
-    suspend fun seedDemo() = withContext(Dispatchers.IO) {
-        if (dao.subjectCount() > 0) return@withContext
-        db.withTransaction {
-            val demo = listOf(
-                Triple("Data Structures", "CSE-201", 34 to 42), Triple("Operating Systems", "CSE-301", 28 to 36),
-                Triple("Database Systems Lab", "CSE-302", 19 to 24), Triple("Computer Networks", "CSE-401", 31 to 40),
-                Triple("Soft Skills", "DCPD-101", 27 to 30), Triple("Machine Learning", "CSE-501", 22 to 30)
-            )
-            val ids = demo.map { (n, c, t) ->
-                dao.upsertSubject(Subject(name = n, code = c, credits = 3, baseAttended = t.first, baseTotal = t.second, source = "demo"))
-            }
-            val slotData = listOf(
-                Triple(0, 1, 9 * 60), Triple(1, 1, 10 * 60), Triple(2, 2, 11 * 60),
-                Triple(3, 3, 9 * 60), Triple(4, 4, 12 * 60), Triple(5, 5, 14 * 60), Triple(0, 5, 10 * 60)
-            )
-            for ((idx, day, start) in slotData) dao.upsertSlot(Slot(subjectId = ids[idx], dayOfWeek = day,
-                startMin = start, endMin = start + 50, room = "Block-A-10$idx", teacher = "Demo Faculty",
-                teacherCode = "E100$idx", groupName = "GP-A", type = if (idx == 2) "Practical" else "Lecture", source = "demo"))
-            ids.forEachIndexed { i, id ->
-                dao.upsertAssessment(Assessment(subjectId = id, name = "MST-1", marks = 14.0 + i, maxMarks = 20.0, date = "2026-09-10", source = "demo"))
-                dao.upsertAssessment(Assessment(subjectId = id, name = "Quiz 1", marks = 7.0 + (i % 3), maxMarks = 10.0, date = "2026-09-20", source = "demo"))
-            }
-            dao.upsertModuleItem(ModuleItem(kind = "notices", title = "Welcome to CU Student Portal", body = "Demo data hai — CUIMS login karke apna real data sync karo, ya Settings se demo clear karo.", source = "demo"))
-            dao.upsertModuleItem(ModuleItem(kind = "fees", title = "Semester Fee (demo)", amount = 50000.0, paid = 50000.0, status = "Paid", source = "demo"))
-            dao.insertSyncLog(SyncLog(source = "demo", detail = "Demo data loaded", count = demo.size))
-        }
-    }
 
     suspend fun clearAll() = withContext(Dispatchers.IO) {
         db.withTransaction { dao.clearSubjects(); dao.clearModules(); dao.clearResults(); dao.clearSync() }

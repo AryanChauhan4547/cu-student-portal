@@ -109,7 +109,7 @@ fun EmptyState(title: String, body: String, action: String? = null, onAction: ((
     Column(Modifier.fillMaxWidth().padding(vertical = 32.dp, horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         // Original line-art: open book + rising sun arc
         Canvas(Modifier.size(120.dp)) {
-            val ink = Palette.TealBright; val amber = Palette.Amber
+            val ink = Palette.BrandRedBright; val amber = Palette.Amber
             drawArc(amber, 180f, 180f, false, Offset(size.width * 0.3f, size.height * 0.18f),
                 Size(size.width * 0.4f, size.width * 0.4f), style = Stroke(3.dp.toPx(), cap = StrokeCap.Round))
             drawLine(ink, Offset(size.width * 0.5f, size.height * 0.45f), Offset(size.width * 0.5f, size.height * 0.82f), 3.dp.toPx(), StrokeCap.Round)
