@@ -64,15 +64,15 @@ and a digital ID reference card. Everything in one app, always available offline
    on the login screen, it is filled in and the NEXT step is taken for you, so
    you land directly on the password + captcha step. Enter those there,
    exactly as you would in a browser. (v1.4)
-3. In the portal, open your **Attendance** page and tap
-   **Sync my data from this page**.
-4. Review what was found (subjects, attended/total, targets) and confirm
-   the import. Your Home screen now shows your real subjects.
-5. Repeat on the **Timetable** and **Marks** pages.
-6. After login the app shows **Attendance / Timetable / Marks** shortcut
-   buttons to open those portal pages. If Sync finds nothing, it now tells you
-   which page is open and what to open instead of failing silently. (v1.4)
-7. From then on the app works fully offline from its local database.
+3. **Auto Sync (v1.5):** as soon as login succeeds, the app automatically
+   syncs Profile → Attendance → Timetable → Marks → Syllabus → Result →
+   Date Sheet → Notices → Messages → Fees → Leaves → Hostel & Mess behind a
+   progress screen, imports everything, and takes you straight Home — no
+   page-by-page tapping, no review dialog. Sections whose portal link is not
+   found are skipped with a note. Dashboard survey/document rows are strictly
+   filtered and never imported as subjects. Re-run anytime with the
+   **Auto Sync** button on Home.
+4. From then on the app works fully offline from its local database.
    Re-sync whenever you want fresh numbers; if the portal session expires,
    just log in again in the app.
 

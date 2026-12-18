@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.datastore.preferences.core.*
 import androidx.datastore.preferences.preferencesDataStore
 import androidx.room.withTransaction
+import com.aryan.custudentportal.domain.CuimsParser
 import com.aryan.custudentportal.domain.ParseResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -95,11 +96,40 @@ class Repo(private val db: PortalDb) {
                         maxMarks = m.maxMarks, source = source))
                     count++
                 }
+                for (res in r.results) {
+                    val existing = (if (res.code.isNotBlank()) dao.resultBySemCode(res.semester, res.code) else null)
+                        ?: dao.resultBySemName(res.semester, res.subject)
+                    dao.upsertResult(SemesterResult(
+                        id = existing?.id ?: 0, semester = res.semester, subjectName = res.subject,
+                        code = res.code, grade = res.grade, gradePoint = res.gradePoint,
+                        credits = res.credits, source = source))
+                    count++
+                }
+                for (mi in r.moduleItems) {
+                    val existing = dao.moduleByKindTitleDate(mi.kind, mi.title, mi.date)
+                    dao.upsertModuleItem(ModuleItem(
+                        id = existing?.id ?: 0, kind = mi.kind, title = mi.title, body = mi.body,
+                        date = mi.date, amount = mi.amount, source = source))
+                    count++
+                }
                 dao.insertSyncLog(SyncLog(source = source, detail = "Imported $count records", count = count))
             }
             count
         }
 
+
+    /** Delete previously-imported dashboard garbage subjects; manual rows preserved. */
+    suspend fun cleanGarbageSubjects(): Int = withContext(Dispatchers.IO) {
+        var removed = 0
+        db.withTransaction {
+            for (sub in dao.subjectsOnce()) {
+                if (CuimsParser.isGarbageSubject(sub.name, sub.code, sub.source)) {
+                    dao.deleteSubject(sub); removed++
+                }
+            }
+        }
+        removed
+    }
 
     suspend fun clearAll() = withContext(Dispatchers.IO) {
         db.withTransaction { dao.clearSubjects(); dao.clearModules(); dao.clearResults(); dao.clearSync() }

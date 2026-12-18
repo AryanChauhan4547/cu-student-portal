@@ -41,6 +41,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun toast(m: String) { _message.value = m }
     fun clearToast() { _message.value = null }
 
+    init {
+        // v1.5 cleanup: purane dashboard-garbage subjects hatao, manual bache rahenge.
+        viewModelScope.launch { repo.cleanGarbageSubjects() }
+    }
+
     fun saveProfile(p: Profile) = viewModelScope.launch { prefs.save(p) }
 
 
@@ -53,9 +58,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun importParsed(r: ParseResult, replace: Boolean, source: String, onDone: (Int) -> Unit = {}) =
         viewModelScope.launch {
             val n = repo.importParsed(r, replace, source)
-            if (n > 0) {
-                prefs.save(profile.value.copy(loggedIn = true))
-                toast("Sync ho gaya: ${r.attendance.size} subjects, ${r.slots.size} classes, ${r.marks.size} marks")
+            // Profile auto-fill: only empty fields, never overwrite user-edited.
+            val cur = profile.value
+            val p = r.profile
+            val filled = if (p != null) cur.copy(
+                name = cur.name.ifBlank { p.name }, course = cur.course.ifBlank { p.course },
+                section = cur.section.ifBlank { p.section }, mentor = cur.mentor.ifBlank { p.mentor },
+                loggedIn = true
+            ) else cur.copy(loggedIn = true)
+            if (n > 0 || (p != null && !p.isEmpty)) {
+                prefs.save(filled)
+                toast("Sync ho gaya: ${r.attendance.size} subjects, ${r.slots.size} classes, " +
+                    "${r.marks.size} marks, ${r.results.size} results, ${r.moduleItems.size} module items" +
+                    if (p != null && !p.isEmpty) ", profile bhar gaya" else "")
             } else {
                 toast("Kuch import nahi hua — data wala page khol kar phir Sync dabao")
             }

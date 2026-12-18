@@ -64,18 +64,86 @@ object Logic {
 data class ParsedAttendance(val name: String, val code: String, val attended: Int, val total: Int, val percent: Double?)
 data class ParsedSlot(val day: Int, val startMin: Int, val endMin: Int, val subject: String, val room: String, val teacher: String, val group: String, val type: String)
 data class ParsedMark(val subject: String, val code: String, val exam: String, val marks: Double, val maxMarks: Double)
+data class ParsedResultRow(val semester: Int, val subject: String, val code: String, val grade: String, val gradePoint: Double, val credits: Int)
+data class ParsedModuleItem(val kind: String, val title: String, val body: String = "",
+    val date: String = "", val amount: Double = 0.0)
+data class ParsedProfile(val name: String = "", val course: String = "", val section: String = "", val mentor: String = "") {
+    val isEmpty get() = name.isBlank() && course.isBlank() && section.isBlank() && mentor.isBlank()
+}
 data class ParseResult(
     val attendance: List<ParsedAttendance> = emptyList(),
     val slots: List<ParsedSlot> = emptyList(),
     val marks: List<ParsedMark> = emptyList(),
+    val results: List<ParsedResultRow> = emptyList(),
+    val moduleItems: List<ParsedModuleItem> = emptyList(),
+    val profile: ParsedProfile? = null,
     val warnings: List<String> = emptyList(),
     val pageTitle: String = "",
     val pageUrl: String = "",
     val tablesFound: Int = 0,
     val rowsFound: Int = 0,
-    val headings: List<String> = emptyList()
+    val headings: List<String> = emptyList(),
+    /** Candidate rows rejected as non-subject garbage (surveys, notices, documents). */
+    val filteredCount: Int = 0,
+    /** dashboard | attendance | timetable | marks | unknown */
+    val pageType: String = "unknown"
 ) {
-    val isEmpty get() = attendance.isEmpty() && slots.isEmpty() && marks.isEmpty()
+    val isEmpty get() = attendance.isEmpty() && slots.isEmpty() && marks.isEmpty() &&
+        results.isEmpty() && moduleItems.isEmpty() && (profile == null || profile.isEmpty)
+}
+
+/** Auto Sync sequence: Profile -> Attendance -> Timetable -> Marks -> Result. */
+object AutoSync {
+    data class Step(val label: String, val keywords: List<String>, val navigate: Boolean)
+    val steps = listOf(
+        Step("Profile", emptyList(), navigate = false),
+        Step("Attendance", listOf("attendance"), navigate = true),
+        Step("Timetable", listOf("timetable", "time table"), navigate = true),
+        Step("Marks", listOf("marks"), navigate = true),
+        Step("Syllabus", listOf("syllabus", "course content", "course plan"), navigate = true),
+        Step("Result", listOf("result", "grade", "marksheet"), navigate = true),
+        Step("Date Sheet", listOf("date sheet", "exam schedule", "admit card", "datesheet"), navigate = true),
+        Step("Notices", listOf("notices", "notice", "announcements"), navigate = true),
+        Step("Messages", listOf("messages", "inbox"), navigate = true),
+        Step("Fees", listOf("fees", "fee", "payment"), navigate = true),
+        Step("Leaves", listOf("leaves", "leave"), navigate = true),
+        Step("Hostel & Mess", listOf("hostel", "mess"), navigate = true)
+    )
+    val moduleKinds = mapOf("Date Sheet" to "datesheet", "Notices" to "notices",
+        "Messages" to "messages", "Fees" to "fees", "Leaves" to "leaves", "Hostel & Mess" to "hostel",
+        "Syllabus" to "syllabus")
+    fun progressText(step: Step): String = "${step.label} sync ho raha hai…"
+
+    /** Merge per-section extracts into one review; skipped sections become notes. */
+    fun merge(parts: List<ParseResult>, notes: List<String>): ParseResult {
+        val att = parts.flatMap { it.attendance }
+            .associateBy { (it.code.ifBlank { it.name }).lowercase() }.values.toList()
+        val slots = parts.flatMap { it.slots }
+            .distinctBy { "${it.day}-${it.startMin}-${it.subject.lowercase()}" }
+        val marks = parts.flatMap { it.marks }
+            .distinctBy { "${it.subject.lowercase()}-${it.exam}-${it.marks}/${it.maxMarks}" }
+        val results = parts.flatMap { it.results }
+            .associateBy { "${it.semester}-${(it.code.ifBlank { it.subject }).lowercase()}" }.values.toList()
+        val prof = parts.mapNotNull { it.profile }.firstOrNull { !it.isEmpty }
+        val mods = parts.flatMap { it.moduleItems }
+            .distinctBy { "${it.kind}-${it.title.lowercase()}-${it.date}" }
+        return ParseResult(
+            attendance = att, slots = slots, marks = marks, results = results,
+            moduleItems = mods, profile = prof,
+            warnings = (notes + parts.flatMap { it.warnings }).distinct(),
+            tablesFound = parts.sumOf { it.tablesFound }, rowsFound = parts.sumOf { it.rowsFound },
+            filteredCount = parts.sumOf { it.filteredCount }, pageType = "autosync"
+        )
+    }
+
+    fun sectionCount(step: Step, r: ParseResult): Int = when (step.label) {
+        "Profile" -> if (r.profile != null && !r.profile.isEmpty) 1 else 0
+        "Attendance" -> r.attendance.size
+        "Timetable" -> r.slots.size
+        "Marks" -> r.marks.size
+        "Result" -> r.results.size
+        else -> r.moduleItems.count { it.kind == moduleKinds[step.label] }
+    }
 }
 
 object CuimsParser {
@@ -83,13 +151,181 @@ object CuimsParser {
     private val days = mapOf("monday" to 1, "mon" to 1, "tuesday" to 2, "tue" to 2, "wednesday" to 3, "wed" to 3,
         "thursday" to 4, "thu" to 4, "friday" to 5, "fri" to 5, "saturday" to 6, "sat" to 6, "sunday" to 7, "sun" to 7)
 
+    // Dashboard garbage that must never become a "subject": surveys, document
+    // notices, announcements. Seen live 2026-12-18: "Q. How often do you work
+    // out? 1/3", ".Pending Documents: ... 1/1", "times/week 1/2".
+    private val junkRe = Regex(
+        """(?i)how often|work ?out|times\s*/\s*week|pending documents?|submit|room no\.?|""" +
+        """general category|scholarship|abbreviation|migration|character|original|rarely|""" +
+        """survey|feedback|questionnaire|documents?|notice|announcement|welcome|""" +
+        """^\s*q\s*[.)]|daily times|never\b|block [a-z]\b"""
+    )
+
+    /** A subject name is short and title-like, never a sentence. */
+    fun isSubjectLikeName(name: String): Boolean {
+        val n = name.trim()
+        if (n.length < 3 || n.length > 60) return false
+        if (n.contains('?') || n.contains(':') || n.contains(';')) return false
+        // Sentence punctuation: a period followed by space/end (allow "PL/SQL", "St.").
+        if (Regex("""\.\s""").containsMatchIn(n) || n.endsWith(".")) return false
+        val words = n.split(Regex("""\s+""")).filter { it.isNotBlank() }
+        if (words.size > 9) return false
+        val letters = n.count { it.isLetter() }
+        if (letters < 3 || letters < n.length / 2) return false
+        if (junkRe.containsMatchIn(n)) return false
+        return true
+    }
+
+    /** Previously-imported dashboard garbage subject? Only portal-sourced rows. */
+    fun isGarbageSubject(name: String, code: String, source: String): Boolean {
+        if (!source.startsWith("cuims")) return false
+        if (junkRe.containsMatchIn(name)) return true
+        if (!isSubjectLikeName(name)) return true
+        if (code.isBlank() && name.split(Regex("\\s+")).size > 6) return true
+        return false
+    }
+
+    /** Attendance table header context: subject/course + attended/total/% words together. */
+    fun isAttendanceHeader(line: String): Boolean {
+        val low = line.lowercase()
+        val subjectWord = low.contains("subject") || low.contains("course")
+        val attWord = low.contains("attended") || low.contains("present") ||
+            low.contains("total") || low.contains("percentage") || low.contains("attendance")
+        return subjectWord && attWord
+    }
+
+    private val gradePoints = mapOf("O" to 10.0, "A+" to 9.0, "A" to 8.0, "B+" to 7.0,
+        "B" to 6.0, "C" to 5.0, "P" to 4.0, "F" to 0.0)
+
+    /** Label-value profile extraction from dashboard/profile visible text. */
+    fun parseProfile(text: String): ParsedProfile {
+        fun clean(v: String): String = v.replace(Regex("""\s+"""), " ").trim()
+            .trim('|', '•', '-', ':', ' ').take(80)
+        fun find(vararg labels: String): String {
+            for (label in labels) {
+                // "Label: value" / "Label - value" on one line; stop at next label.
+                val m = Regex("""(?i)\b$label\s*[:\-]\s*([^\n|]{2,80})""").find(text) ?: continue
+                var v = clean(m.groupValues[1])
+                v = v.replace(Regex("""(?i)\b(section|course|program|programme|mentor|uid|semester|batch|roll)\s*:.*$"""), "").trim()
+                if (v.length >= 2 && !junkRe.containsMatchIn(v)) return v
+            }
+            // Label on one line, value on the next (table cells joined by spaces
+            // also produce "Label value" — handled by caller fixtures).
+            val lines = text.lines().map { it.trim() }
+            for (i in lines.indices) {
+                if (labels.any { lines[i].equals(it, true) || lines[i].equals("$it:", true) }) {
+                    val v = clean(lines.getOrNull(i + 1) ?: "")
+                    if (v.length >= 2 && !junkRe.containsMatchIn(v)) return v
+                }
+            }
+            return ""
+        }
+        return ParsedProfile(
+            name = find("student name", "name"),
+            course = find("program name", "programme", "program", "course name", "course"),
+            section = find("section"),
+            mentor = find("mentor name", "class mentor", "faculty mentor", "mentor")
+        )
+    }
+
+    private val monthNums = mapOf("jan" to 1, "feb" to 2, "mar" to 3, "apr" to 4, "may" to 5,
+        "jun" to 6, "jul" to 7, "aug" to 8, "sep" to 9, "oct" to 10, "nov" to 11, "dec" to 12)
+
+    /** Exam date in any common portal format -> ISO yyyy-MM-dd, or null. */
+    fun parseExamDate(line: String): String? {
+        Regex("""(\d{4})-(\d{2})-(\d{2})""").find(line)?.let {
+            return "%04d-%02d-%02d".format(it.groupValues[1].toInt(), it.groupValues[2].toInt(), it.groupValues[3].toInt())
+        }
+        Regex("""(?i)(\d{1,2})[-/ ]([A-Za-z]{3,9})[-/ ,]*(\d{2,4})""").find(line)?.let {
+            val mon = monthNums[it.groupValues[2].lowercase().take(3)] ?: return@let
+            var y = it.groupValues[3].toInt(); if (y < 100) y += 2000
+            return "%04d-%02d-%02d".format(y, mon, it.groupValues[1].toInt())
+        }
+        Regex("""(\d{1,2})[-/](\d{1,2})[-/](\d{2,4})""").find(line)?.let {
+            var y = it.groupValues[3].toInt(); if (y < 100) y += 2000
+            val d = it.groupValues[1].toInt(); val m = it.groupValues[2].toInt()
+            if (d in 1..31 && m in 1..12) return "%04d-%02d-%02d".format(y, m, d)
+        }
+        return null
+    }
+
+    /** Generic module page (notices/messages/fees/leaves/hostel/syllabus) list rows. */
+    fun parseModulePage(kind: String, text: String): List<ParsedModuleItem> {
+        val out = mutableListOf<ParsedModuleItem>()
+        for (raw in text.lines()) {
+            val line = raw.replace("\t", "  ").trim()
+            if (line.length < 8 || line.length > 220) continue
+            val low = line.lowercase()
+            if (low in listOf("notices", "notice", "messages", "fees", "leaves", "hostel", "mess", "syllabus")) continue
+            if (low.contains("logout") || low.contains("dashboard")) continue
+            val date = parseExamDate(line) ?: ""
+            val amount = Regex("""(?:₹|rs\.?|inr)\s*([\d,]+(?:\.\d+)?)""", RegexOption.IGNORE_CASE)
+                .find(line)?.groupValues?.get(1)?.replace(",", "")?.toDoubleOrNull() ?: 0.0
+            val title = line.replace(Regex("""\s+"""), " ").trim()
+            if (kind == "syllabus" && !Regex("""(?i)\b(unit|module|chapter|topic|syllabus)\b""").containsMatchIn(line)
+                && codeRe.find(line) == null) continue
+            if (kind == "fees" && amount <= 0 && date.isBlank()) continue
+            out += ParsedModuleItem(kind, title.take(120), "", date, amount)
+            if (out.size >= 50) break
+        }
+        return out.distinctBy { it.title.lowercase() }
+    }
+
     fun parse(text: String): ParseResult {
         val att = mutableListOf<ParsedAttendance>(); val slots = mutableListOf<ParsedSlot>()
         val marks = mutableListOf<ParsedMark>(); val warn = mutableListOf<String>()
+        val resultRows = mutableListOf<ParsedResultRow>()
+        val moduleItems = mutableListOf<ParsedModuleItem>()
+        var filtered = 0
+        var headerContext = false
+        var resultHeader = false
+        var marksHeader = false
+        var currentSem = 0
         for (raw in text.lines()) {
             val line = raw.replace("\t", "  ").trim()
             if (line.length < 4) continue
             val low = line.lowercase()
+            if (isAttendanceHeader(line)) { headerContext = true; continue }
+            // Semester context for result rows: "Semester 1", "Sem-2", "3rd Semester"
+            Regex("""(?i)\b(?:semester|sem)\s*[-:]?\s*(\d{1,2})\b|\b(\d{1,2})(?:st|nd|rd|th)\s+semester\b""")
+                .find(line)?.let { m ->
+                    val s = (m.groupValues[1].ifBlank { m.groupValues[2] }).toIntOrNull()
+                    if (s != null && s in 1..12) currentSem = s
+                }
+            if (low.contains("grade") && (low.contains("subject") || low.contains("course") || low.contains("credit"))) {
+                resultHeader = true; continue
+            }
+            if ((low.contains("marks") || low.contains("obtained")) &&
+                (low.contains("subject") || low.contains("course") || low.contains("max"))) {
+                marksHeader = true; continue
+            }
+            // Date-sheet row: exam date + subject/code (+ time/room/seat).
+            var dateSheetDone = false
+            run {
+                val iso = parseExamDate(line)
+                val codeM = codeRe.find(line)
+                if (iso != null && (codeM != null || low.contains("exam"))) {
+                    val code = codeM?.value?.replace(" ", "") ?: ""
+                    val time = Regex("""\d{1,2}:\d{2}\s*(?:[AaPp][Mm])?""").find(line)?.value ?: ""
+                    val room = Regex("""(?i)(block[-\s]?[A-Z0-9-]+|room\s*[A-Z0-9-]+|seat\s*[A-Z0-9-]+)""")
+                        .find(line)?.value ?: ""
+                    var name = line
+                    if (code.isNotEmpty()) name = name.replace(code, " ")
+                    name = name.replace(Regex("""(?i)\d{1,2}[-/ ](?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*[-/ ,]*\d{2,4}"""), " ")
+                        .replace(Regex("""\d{4}-\d{2}-\d{2}|\d{1,2}[-/]\d{1,2}[-/]\d{2,4}"""), " ")
+                        .replace(Regex("""\d{1,2}:\d{2}\s*(?:[AaPp][Mm])?"""), " ")
+                        .let { if (room.isBlank()) it else it.replace(room, " ") }
+                        .replace(Regex("""(?i)\b(exam|date|time|room|seat|subject|code)\b"""), " ")
+                        .replace(Regex("""[-–|•·,]"""), " ").replace(Regex("""\s+"""), " ").trim()
+                    if (isSubjectLikeName(name)) {
+                        moduleItems += ParsedModuleItem("datesheet",
+                            if (code.isBlank()) name else "$name ($code)",
+                            listOf(time, room).filter { it.isNotBlank() }.joinToString(" · "), iso)
+                        dateSheetDone = true
+                    }
+                }
+            }
+            if (dateSheetDone) continue
             // Timetable line: contains a day name and a time range
             val dayEntry = days.entries.firstOrNull { Regex("""\b${it.key}\b""").containsMatchIn(low) }
             val times = Regex("""\d{1,2}:\d{2}\s*(?:[AaPp][Mm])?""").findAll(line).map { it.value }.toList()
@@ -101,18 +337,56 @@ object CuimsParser {
                     val type = listOf("Practical", "Tutorial", "Lecture", "Lab").firstOrNull { low.contains(it.lowercase()) } ?: "Lecture"
                     var subj = line.replace(Regex("""(?i)\b${dayEntry.key}\b"""), "")
                         .replace(Regex("""\d{1,2}:\d{2}\s*(?:[AaPp][Mm])?"""), " ")
-                        .replace(room, " ").replace(group, " ").replace(Regex("""(?i)\b(practical|tutorial|lecture|lab)\b"""), " ")
+                        .let { if (room.isBlank()) it else it.replace(room, " ") }.let { if (group.isBlank()) it else it.replace(group, " ") }.replace(Regex("""(?i)\b(practical|tutorial|lecture|lab)\b"""), " ")
                         .replace(Regex("""[-–|•·]"""), " ").replace(Regex("""\s+"""), " ").trim()
-                    if (subj.isNotBlank()) slots += ParsedSlot(dayEntry.value, start, end, subj, room, "", group, type)
+                    if (isSubjectLikeName(subj)) slots += ParsedSlot(dayEntry.value, start, end, subj, room, "", group, type)
+                    else filtered++
                     continue
                 }
             }
+            // Dashboard garbage (survey/document/notice rows) never becomes data.
+            if (junkRe.containsMatchIn(line)) {
+                if (Regex("""\d""").containsMatchIn(line)) filtered++
+                continue
+            }
+            // Result grade row: code + subject + credits + grade (+ grade point).
+            // Strict: needs a course code (or result table headers) and a clean
+            // subject-like name; dashboard garbage never qualifies.
+            var gradeRowDone = false
+            run {
+                val codeM = codeRe.find(line)
+                val gradeM = Regex("""(?<![A-Za-z])(O|A\+|A|B\+|B|C|P|F)(?![A-Za-z])""").findAll(line).lastOrNull()
+                if (gradeM != null && (codeM != null || resultHeader) &&
+                    !Regex("""\d\s*/\s*\d""").containsMatchIn(line) && !line.contains("%") &&
+                    (resultHeader || low.contains("grade") || low.contains("credit"))) {
+                    val code = codeM?.value?.replace(" ", "") ?: ""
+                    val nums = Regex("""\d+(?:\.\d+)?""").findAll(
+                        if (code.isEmpty()) line else line.replace(code, " ")).map { it.value.toDouble() }.toList()
+                    val credits = nums.firstOrNull { it == floor(it) && it in 1.0..6.0 }?.toInt() ?: 3
+                    val gp = nums.firstOrNull { it in 0.0..10.0 && it != credits.toDouble() }
+                        ?: gradePoints[gradeM.value] ?: 0.0
+                    var name = line
+                    if (code.isNotEmpty()) name = name.replace(code, " ")
+                    name = name.replace(Regex("""\d+(?:\.\d+)?"""), " ")
+                        .replace(Regex("""(?i)\b(grade|points?|credits?|semester|sem)\b"""), " ")
+                        .replace(Regex("""(?<![A-Za-z])(O|A\+|A|B\+|B|C|P|F)(?![A-Za-z])"""), " ")
+                        .replace(Regex("""[-–|•·]"""), " ").replace(Regex("""\s+"""), " ").trim()
+                    if (isSubjectLikeName(name)) {
+                        resultRows += ParsedResultRow(
+                            if (currentSem > 0) currentSem else 1, name, code, gradeM.value, gp, credits)
+                        gradeRowDone = true
+                    } else filtered++
+                }
+            }
+            if (gradeRowDone) continue
             // Marks line: a/b pattern
             val frac = Regex("""(\d+(?:\.\d+)?)\s*/\s*(\d+(?:\.\d+)?)""").find(line)
             val code = codeRe.find(line)?.value?.replace(" ", "") ?: ""
             val examWords = low.contains("mst") || low.contains("quiz") || low.contains("test") || low.contains("exam") || low.contains("assignment") || low.contains("marks obtained")
-            val attWords = low.contains("attendance") || low.contains("present") || low.contains("absent") || low.contains("attended") || low.contains("leaves") || Regex("""\d+(?:\.\d+)?\s*%""").containsMatchIn(line)
-            if (frac != null && !examWords && (attWords || code.isNotEmpty())) {
+            val attWords = low.contains("attendance") || low.contains("present") || low.contains("absent") || low.contains("attended") || low.contains("leaves")
+            // Strict: a fraction alone is NOT attendance. Need a course code,
+            // attendance table headers, or explicit attendance words on the row.
+            if (frac != null && !examWords && (attWords || code.isNotEmpty() || headerContext)) {
                 // Combined attended/total like "PL/SQL Lab 26CAP-602 19/25 76%"
                 val attended = frac.groupValues[1].toDouble().toInt()
                 val total = frac.groupValues[2].toDouble().toInt()
@@ -121,18 +395,22 @@ object CuimsParser {
                     .replace(Regex("""[-–|•·]"""), " ").replace(Regex("""\s+"""), " ").trim()
                 name = name.replace(Regex("""(?i)\b(present|absent|total|attended|held|percentage|attendance|leaves)\b"""), " ")
                     .replace(Regex("""\s+"""), " ").trim()
-                if (name.length >= 3 && total > 0 && attended in 0..total) {
+                if (isSubjectLikeName(name) && total > 0 && attended in 0..total) {
                     att += ParsedAttendance(name, code, attended, total, pctF)
                     continue
-                }
+                } else filtered++
+            } else if (frac != null && !examWords) {
+                // Fraction with no code/header/attendance words: dashboard garbage.
+                filtered++
+                continue
             }
             if (frac != null && examWords) {
                 val namePart = line.substringBefore(frac.value).let { if (code.isEmpty()) it else it.replace(code, " ") }.replace(Regex("""[-–|•·]"""), " ")
                     .replace(Regex("""\s+"""), " ").trim()
-                if (namePart.isNotBlank()) {
+                if (isSubjectLikeName(namePart) && (code.isNotEmpty() || headerContext || low.contains("marks"))) {
                     marks += ParsedMark(namePart, code, "Exam", frac.groupValues[1].toDouble(), frac.groupValues[2].toDouble())
                     continue
-                }
+                } else filtered++
             }
             // Percentage-only row: "Advanced DBMS 26CAT-601 79%" (no attended/total)
             val pctOnly = Regex("""(\d+(?:\.\d+)?)\s*%""").find(line)?.groupValues?.get(1)?.toDoubleOrNull()
@@ -141,9 +419,28 @@ object CuimsParser {
                 if (otherNums == 0) {
                     var name = line.replace(code, " ").replace(Regex("""\d+(?:\.\d+)?\s*%"""), " ")
                         .replace(Regex("""[-–|•·]"""), " ").replace(Regex("""\s+"""), " ").trim()
-                    if (name.length >= 3) {
+                    if (isSubjectLikeName(name)) {
                         att += ParsedAttendance(name, code, pctOnly.toInt(), 100, pctOnly)
                         warn += "$name: sirf percentage mila, attended/total nahi — 100 me se dikhaya hai, asal numbers ke liye Attendance page sync karo"
+                        continue
+                    }
+                }
+            }
+            // Marks row without fraction: "Subject 26CAT-601 MST-1 14 20" under marks headers
+            if (examWords && (code.isNotEmpty() || marksHeader)) {
+                val mNums = Regex("""\d+(?:\.\d+)?""").findAll(
+                    if (code.isEmpty()) line else line.replace(code, " ")).map { it.value.toDouble() }.toList()
+                if (mNums.size >= 2) {
+                    val obtained = mNums[mNums.size - 2]; val maxM = mNums.last()
+                    val examName = listOf("MST-1", "MST-2", "MST", "Quiz", "Assignment", "Practical", "Test", "Exam")
+                        .firstOrNull { low.contains(it.lowercase()) } ?: "Exam"
+                    var mName = line
+                    if (code.isNotEmpty()) mName = mName.replace(code, " ")
+                    mName = mName.replace(Regex("""\d+(?:\.\d+)?"""), " ")
+                        .replace(Regex("""(?i)\b(mst|quiz|assignment|practical|test|exam|marks|obtained|max)\b"""), " ")
+                        .replace(Regex("""[-–|•·]"""), " ").replace(Regex("""\s+"""), " ").trim()
+                    if (isSubjectLikeName(mName) && maxM > 0 && obtained in 0.0..maxM) {
+                        marks += ParsedMark(mName, code, examName, obtained, maxM)
                         continue
                     }
                 }
@@ -152,7 +449,12 @@ object CuimsParser {
             val nums = Regex("""\d+(?:\.\d+)?""").findAll(if (code.isEmpty()) line else line.replace(code, " ")).map { it.value.toDouble() }.toList()
             val pct = Regex("""(\d+(?:\.\d+)?)\s*%""").find(line)?.groupValues?.get(1)?.toDoubleOrNull()
             val ints = nums.filter { it == floor(it) && it < 1000 }.map { it.toInt() }
-            if (ints.size >= 2) {
+            // Strict: bare numbers are not attendance without a course code,
+            // attendance headers, or explicit attendance words. This branch
+            // previously turned dashboard survey rows ("1/3") into subjects.
+            if (ints.size >= 2 && code.isEmpty() && !headerContext && !attWords) {
+                if (frac != null || pct != null) filtered++
+            } else if (ints.size >= 2) {
                 // Common CUIMS orders: total attended absent %  OR  attended total %
                 var attended = -1; var total = -1
                 if (ints.size >= 3 && ints[0] >= ints[1] && ints[0] - ints[1] == ints[2]) { total = ints[0]; attended = ints[1] }
@@ -165,7 +467,7 @@ object CuimsParser {
                     // strip trailing header words
                     name = name.replace(Regex("""(?i)\b(present|absent|total|attended|held|percentage|attendance)\b"""), " ")
                         .replace(Regex("""\s+"""), " ").trim()
-                    if (name.length >= 3 && !low.startsWith("subject") && !low.contains("course code")) {
+                    if (isSubjectLikeName(name) && !low.startsWith("subject") && !low.contains("course code")) {
                         val calc = attended * 100.0 / total
                         if (pct != null && kotlin.math.abs(calc - pct) > 1.5)
                             warn += "$name: portal % ($pct) attended/total se match nahi karta (${"%.1f".format(calc)}%) — review me check karo"
@@ -176,7 +478,27 @@ object CuimsParser {
         }
         // dedupe attendance by code/name keeping last
         val attDedup = att.associateBy { (it.code.ifBlank { it.name }).lowercase() }.values.toList()
-        return ParseResult(attDedup, slots, marks, warn)
+        val resDedup = resultRows.associateBy {
+            "${it.semester}-${(it.code.ifBlank { it.subject }).lowercase()}" }.values.toList()
+        val prof = parseProfile(text).takeIf { !it.isEmpty }
+        return ParseResult(attDedup, slots, marks, resDedup,
+            moduleItems.distinctBy { "${it.kind}-${it.title.lowercase()}-${it.date}" }, prof, warn, filteredCount = filtered)
+    }
+
+    /** Classify the open portal page from title/url/headings/text markers. */
+    fun detectPageType(title: String, url: String, headings: List<String>, text: String,
+                       hasAttendance: Boolean, hasSlots: Boolean, hasMarks: Boolean): String {
+        val hay = (title + " " + url + " " + headings.joinToString(" ")).lowercase()
+        val body = text.lowercase()
+        return when {
+            hasAttendance || hay.contains("attendance") ||
+                (body.contains("subject") && body.contains("attended")) -> "attendance"
+            hasSlots || hay.contains("timetable") || hay.contains("time table") -> "timetable"
+            hasMarks || hay.contains("marks") || hay.contains("result") || hay.contains("grade") -> "marks"
+            hay.contains("dashboard") || hay.contains("home") || hay.contains("welcome") ||
+                body.contains("pending documents") || body.contains("logout") -> "dashboard"
+            else -> "unknown"
+        }
     }
 
     /** JS injected into the logged-in CUIMS WebView. Read-only: visible tables only,
@@ -250,14 +572,39 @@ object CuimsParser {
                 .distinctBy { "${it.subject.lowercase()}-${it.exam}-${it.marks}/${it.maxMarks}" }
             val headings = mutableListOf<String>()
             obj.optJSONArray("headings")?.let { h -> for (i in 0 until h.length()) headings += h.optString(i) }
+            val pageHay = (obj.optString("page_title") + " " + obj.optString("url") + " " +
+                headings.joinToString(" ")).lowercase()
+            val moduleKind = when {
+                pageHay.contains("date sheet") || pageHay.contains("datesheet") ||
+                    pageHay.contains("exam schedule") || pageHay.contains("admit") -> "datesheet"
+                pageHay.contains("syllabus") || pageHay.contains("course content") -> "syllabus"
+                pageHay.contains("notice") || pageHay.contains("announcement") -> "notices"
+                pageHay.contains("message") || pageHay.contains("inbox") -> "messages"
+                pageHay.contains("fee") || pageHay.contains("payment") -> "fees"
+                pageHay.contains("leave") -> "leaves"
+                pageHay.contains("hostel") || pageHay.contains("mess") -> "hostel"
+                else -> ""
+            }
+            val pageMods = if (moduleKind.isNotBlank() && moduleKind != "datesheet")
+                parseModulePage(moduleKind, obj.optString("text")) else emptyList()
+            val allMods = (structured.moduleItems + fromText.moduleItems + pageMods)
+                .distinctBy { "${it.kind}-${it.title.lowercase()}-${it.date}" }
+            val resRows = (structured.results + fromText.results)
+                .associateBy { "${it.semester}-${(it.code.ifBlank { it.subject }).lowercase()}" }.values.toList()
+            val prof = listOfNotNull(structured.profile, fromText.profile).firstOrNull { !it.isEmpty }
             ParseResult(
-                att, slots, marks,
+                att, slots, marks, resRows, allMods, prof,
                 (structured.warnings + fromText.warnings).distinct(),
                 pageTitle = obj.optString("page_title"),
                 pageUrl = obj.optString("url"),
                 tablesFound = obj.optInt("tables_found", tables?.length() ?: 0),
                 rowsFound = rowsFound,
-                headings = headings
+                headings = headings,
+                filteredCount = maxOf(structured.filteredCount, fromText.filteredCount),
+                pageType = detectPageType(
+                    obj.optString("page_title"), obj.optString("url"), headings,
+                    obj.optString("text"), att.isNotEmpty(), slots.isNotEmpty(), marks.isNotEmpty() || resRows.isNotEmpty()
+                )
             )
         } catch (e: Exception) {
             ParseResult(warnings = listOf("Data parse nahi hua: ${e.message}"))

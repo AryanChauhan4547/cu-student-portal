@@ -98,7 +98,7 @@ fun AppRoot(vm: AppViewModel) {
 
     val current = route ?: if (profile.loggedIn) "home" else "login"
     // Screenshot block: lock + login/sync always, whole app if user enabled it.
-    val secureScreen = locked == true || current == "login" || current == "sync" ||
+    val secureScreen = locked == true || current == "login" || current == "sync" || current == "autosync" ||
         (security?.screenshotBlockAll == true)
     LaunchedEffect(secureScreen) {
         val window = activity?.window ?: return@LaunchedEffect
@@ -191,7 +191,7 @@ fun AppRoot(vm: AppViewModel) {
     Scaffold(
         snackbarHost = { SnackbarHost(snackbar) },
         bottomBar = {
-            if (current != "login" && current != "sync") {
+            if (current != "login" && current != "sync" && current != "autosync") {
                 Surface(color = MaterialTheme.colorScheme.surface, tonalElevation = 2.dp) {
                     Row(
                         Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 12.dp, vertical = 10.dp),
@@ -235,6 +235,7 @@ fun AppRoot(vm: AppViewModel) {
                     r == "marks" -> MarksScreen(vm) { route = it }
                     r == "result" -> ResultScreen(vm) { route = it }
                     r == "sync" -> CuimsSyncScreen(vm, back = { route = if (profile.loggedIn) "home" else "login" }) { route = it }
+                    r == "autosync" -> CuimsSyncScreen(vm, back = { route = if (profile.loggedIn) "home" else "login" }, autoStart = true) { route = it }
                     r == "prediction" -> PredictionScreen(vm) { route = "home" }
                     r == "subjects" -> SubjectsScreen(vm, back = { route = "home" }) { route = it }
                     r.startsWith("subject:") -> SubjectDetailScreen(vm, r.removePrefix("subject:").toLongOrNull() ?: 0) { route = "home" }

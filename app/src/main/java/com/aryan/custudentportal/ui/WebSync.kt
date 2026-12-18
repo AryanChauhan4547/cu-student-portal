@@ -22,6 +22,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.aryan.custudentportal.domain.AutoSync
 import com.aryan.custudentportal.domain.CuimsParser
 import com.aryan.custudentportal.domain.ParseResult
 import com.aryan.custudentportal.domain.UidAutofill
@@ -59,16 +60,19 @@ private const val LOGIN_STATE_JS = """
 })()
 """
 
-private fun navClickJs(keyword: String): String =
-    "(function(){var k=" + org.json.JSONObject.quote(keyword) + ";" +
+private fun navClickJs(keyword: String): String = navClickJs(listOf(keyword))
+
+private fun navClickJs(keywords: List<String>): String =
+    "(function(){var ks=" + org.json.JSONArray(keywords).toString() + ";" +
     "var els=document.querySelectorAll('a,button,li,div,span');" +
+    "for(var j=0;j<ks.length;j++){var k=ks[j];" +
     "for(var i=0;i<els.length;i++){var e=els[i];var t=(e.innerText||e.textContent||'').trim().toLowerCase();" +
-    "if(t===k||(t.length<40&&t.indexOf(k)>=0)){e.click();return 'clicked';}}" +
+    "if(t===k||(t.length<40&&t.indexOf(k)>=0)){e.click();return 'clicked';}}}" +
     "return 'notfound';})()"
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-fun CuimsSyncScreen(vm: AppViewModel, back: () -> Unit, go: (String) -> Unit) {
+fun CuimsSyncScreen(vm: AppViewModel, back: () -> Unit, autoStart: Boolean = false, go: (String) -> Unit) {
     var url by remember { mutableStateOf("https://students.cuchd.in") }
     var currentUrl by remember { mutableStateOf("") }
     var loading by remember { mutableStateOf(false) }
@@ -84,6 +88,154 @@ fun CuimsSyncScreen(vm: AppViewModel, back: () -> Unit, go: (String) -> Unit) {
     var advancing by remember { mutableStateOf(false) }
     var portalLoggedIn by remember { mutableStateOf(false) }
     var diag by remember { mutableStateOf<ParseResult?>(null) }
+    // Guided one-tap sync: user picks Attendance/Timetable/Marks, app navigates
+    // via the portal menu link, then auto-extracts on the new page -> review.
+    var pendingTarget by remember { mutableStateOf<String?>(null) }
+    var guidedBusy by remember { mutableStateOf(false) }
+    val extractRef = remember { mutableStateOf<() -> Unit>({}) }
+    val guidedRef = remember { mutableStateOf<(String) -> Unit>({}) }
+    // Auto Sync sequence state
+    var autoRunning by remember { mutableStateOf(false) }
+    var autoStep by remember { mutableStateOf("") }
+    var autoDone by remember { mutableStateOf<List<String>>(emptyList()) }
+    var autoArmed by remember { mutableStateOf(autoStart) }
+    val autoRef = remember { mutableStateOf<() -> Unit>({}) }
+    var autoJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+
+    fun extractNow() {
+        val wv = webView
+        if (wv == null) { vm.toast("Portal abhi load ho raha hai"); guidedBusy = false; return }
+        loading = true
+        wv.evaluateJavascript(CuimsParser.EXTRACT_JS) { raw ->
+            scope.launch {
+                val parsed = withContext(Dispatchers.Default) {
+                    val json = try {
+                        if (raw == null || raw == "null") "{}"
+                        else JSONObject("{\"v\":$raw}").optString("v")
+                    } catch (e: Exception) { "{}" }
+                    CuimsParser.parseExtractorJson(json)
+                }
+                loading = false
+                guidedBusy = false
+                if (parsed.isEmpty) {
+                    diag = parsed
+                } else {
+                    result = parsed
+                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                }
+            }
+        }
+    }
+    extractRef.value = { extractNow() }
+
+    fun guidedSync(label: String) {
+        val wv = webView
+        if (wv == null) { vm.toast("Portal abhi load ho raha hai"); return }
+        diag = null
+        guidedBusy = true
+        pendingTarget = label
+        wv.evaluateJavascript(navClickJs(label.lowercase())) { r ->
+            if (r == null || r.contains("notfound")) {
+                pendingTarget = null
+                guidedBusy = false
+                vm.toast("$label ka link is page par nahi mila — portal menu (☰) se kholo, phir Sync dabao")
+            } else {
+                vm.toast("$label page khul raha hai… data khud sync hoga")
+                // Safety: if navigation never finishes, extract whatever is open.
+                scope.launch {
+                    delay(12000)
+                    if (pendingTarget == label) { pendingTarget = null; extractRef.value() }
+                }
+            }
+        }
+    }
+    guidedRef.value = { guidedSync(it) }
+
+    suspend fun extractSuspend(): ParseResult {
+        val wv = webView ?: return ParseResult()
+        val latch = kotlinx.coroutines.CompletableDeferred<String>()
+        wv.evaluateJavascript(CuimsParser.EXTRACT_JS) { raw ->
+            val json = try {
+                if (raw == null || raw == "null") "{}"
+                else JSONObject("{\"v\":$raw}").optString("v")
+            } catch (e: Exception) { "{}" }
+            latch.complete(json)
+        }
+        val json = try { kotlinx.coroutines.withTimeout(8000) { latch.await() } }
+            catch (e: Exception) { "{}" }
+        return withContext(Dispatchers.Default) { CuimsParser.parseExtractorJson(json) }
+    }
+
+    suspend fun clickNav(keywords: List<String>): Boolean {
+        val wv = webView ?: return false
+        val latch = kotlinx.coroutines.CompletableDeferred<Boolean>()
+        wv.evaluateJavascript(navClickJs(keywords)) { r ->
+            latch.complete(r != null && r.contains("clicked"))
+        }
+        return try { kotlinx.coroutines.withTimeout(4000) { latch.await() } }
+            catch (e: Exception) { false }
+    }
+
+    fun startAutoSync() {
+        if (autoRunning) return
+        if (!portalLoggedIn) {
+            autoArmed = true
+            vm.toast("Pehle login karo — login hote hi Auto Sync khud chalega")
+            return
+        }
+        autoArmed = false
+        autoRunning = true
+        autoDone = emptyList()
+        diag = null
+        autoJob = scope.launch {
+            val parts = mutableListOf<ParseResult>()
+            val notes = mutableListOf<String>()
+            try {
+                for (step in AutoSync.steps) {
+                    autoStep = AutoSync.progressText(step)
+                    if (step.navigate) {
+                        val clicked = clickNav(step.keywords)
+                        if (!clicked) {
+                            notes += "${step.label}: portal menu me link nahi mila, skip kiya"
+                            autoDone = autoDone + step.label
+                            continue
+                        }
+                        delay(2800)
+                    }
+                    var parsed = extractSuspend()
+                    if (AutoSync.sectionCount(step, parsed) == 0) {
+                        delay(2000)
+                        val retry = extractSuspend()
+                        if (AutoSync.sectionCount(step, retry) > 0) parsed = retry
+                    }
+                    parts += parsed
+                    if (AutoSync.sectionCount(step, parsed) == 0)
+                        notes += "${step.label}: is page se data nahi mila, skip kiya"
+                    autoDone = autoDone + step.label
+                }
+                val merged = AutoSync.merge(parts, notes)
+                autoRunning = false
+                autoStep = ""
+                if (merged.isEmpty) {
+                    // Sirf total fail par dialog — warna koi review screen nahi.
+                    diag = merged.copy(pageType = "dashboard")
+                } else {
+                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    vm.importParsed(merged, replace, "cuims-autosync") { go("home") }
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                autoRunning = false
+                autoStep = ""
+                vm.toast("Auto Sync band kar diya")
+                throw e
+            }
+        }
+    }
+    autoRef.value = { startAutoSync() }
+
+    LaunchedEffect(autoStart) {
+        if (autoStart) { delay(1200); autoRef.value() }
+    }
 
     Column(Modifier.fillMaxSize().imePadding()) {
         // Slim header only — official login page gets nearly the whole screen.
@@ -126,18 +278,13 @@ fun CuimsSyncScreen(vm: AppViewModel, back: () -> Unit, go: (String) -> Unit) {
         }
         if (portalLoggedIn) {
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
-                Text("Login ho gaya ✓ Ab data wala page kholo, phir neeche Sync dabao.",
+                Text("Login ho gaya ✓ Auto Sync sab data khud le aayega — Profile, Attendance, Timetable, Marks, Result.",
                     style = MaterialTheme.typography.bodySmall, color = Palette.Green)
                 Spacer(Modifier.height(6.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("Attendance", "Timetable", "Marks").forEach { label ->
-                        OutlinedButton(onClick = {
-                            webView?.evaluateJavascript(navClickJs(label.lowercase())) { r ->
-                                if (r == null || r.contains("notfound"))
-                                    vm.toast("$label ka link is page par nahi mila — portal menu se kholo")
-                            }
-                        }, Modifier.height(38.dp)) { Text(label, style = MaterialTheme.typography.labelMedium) }
-                    }
+                Button(onClick = { autoRef.value() }, enabled = !autoRunning,
+                    modifier = Modifier.fillMaxWidth().height(48.dp), shape = RoundedCornerShape(12.dp)) {
+                    Icon(Icons.Outlined.Sync, null); Spacer(Modifier.width(8.dp))
+                    Text("Auto Sync — sab data ek saath", style = MaterialTheme.typography.labelLarge)
                 }
             }
         }
@@ -177,17 +324,31 @@ fun CuimsSyncScreen(vm: AppViewModel, back: () -> Unit, go: (String) -> Unit) {
                         override fun onPageFinished(v: WebView?, u: String?) {
                             loading = false; currentUrl = u ?: ""
                             CookieManager.getInstance().flush()
+                            // Guided sync: user chose a target, we navigated via the
+                            // portal menu — now auto-extract once the page settles.
+                            if (pendingTarget != null) {
+                                pendingTarget = null
+                                scope.launch { delay(1500); extractRef.value() }
+                            }
                             // UID saved in-app -> fill ONLY the User Id field and click
                             // NEXT once, landing directly on password + captcha.
                             // Password/captcha are never touched; final login is never clicked.
                             // Login success detection: no password field + dashboard markers.
                             v?.evaluateJavascript(LOGIN_STATE_JS) { r ->
                                 if (r != null && r.contains("loggedin")) {
-                                    if (!portalLoggedIn) vm.toast("Login ho gaya — Attendance page kholo, phir Sync dabao")
+                                    val justLoggedIn = !portalLoggedIn
                                     portalLoggedIn = true
                                     advancing = false
                                     if (!vm.profile.value.loggedIn)
                                         vm.saveProfile(vm.profile.value.copy(loggedIn = true))
+                                    // Login hote hi Auto Sync khud chalega (armed ho ya
+                                    // abhi-abhi login hua ho). Password/captcha kabhi
+                                    // app nahi bharta — ye sirf data pages ghumta hai.
+                                    if (autoArmed || justLoggedIn) {
+                                        if (justLoggedIn && !autoArmed)
+                                            vm.toast("Login ho gaya — Auto Sync shuru ho raha hai")
+                                        scope.launch { delay(1000); autoRef.value() }
+                                    }
                                 }
                             }
                             val uid = vm.profile.value.uid.trim()
@@ -249,38 +410,61 @@ fun CuimsSyncScreen(vm: AppViewModel, back: () -> Unit, go: (String) -> Unit) {
                     }
                 }
             }
+            if (autoRunning) {
+                Box(
+                    Modifier.fillMaxSize().background(Color(0xE6050505)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.padding(32.dp)) {
+                        Box(
+                            Modifier.size(64.dp).background(Palette.BrandRed, RoundedCornerShape(16.dp)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text("CU", style = MaterialTheme.typography.headlineSmall, color = Color.White)
+                        }
+                        Spacer(Modifier.height(16.dp))
+                        Text(autoStep.ifBlank { "Auto Sync ho raha hai…" },
+                            style = MaterialTheme.typography.titleMedium, color = Color.White)
+                        Spacer(Modifier.height(12.dp))
+                        AutoSync.steps.forEach { step ->
+                            val done = step.label in autoDone
+                            val active = autoStep.startsWith(step.label)
+                            Row(verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.fillMaxWidth(0.7f).padding(vertical = 3.dp)) {
+                                if (done) Icon(Icons.Outlined.CheckCircle, null,
+                                    tint = Palette.Green, modifier = Modifier.size(20.dp))
+                                else if (active) CircularProgressIndicator(
+                                    color = Palette.BrandRedBright, modifier = Modifier.size(20.dp),
+                                    strokeWidth = 2.dp)
+                                else Icon(Icons.Outlined.RadioButtonUnchecked, null,
+                                    tint = Color(0xFF666666), modifier = Modifier.size(20.dp))
+                                Spacer(Modifier.width(10.dp))
+                                Text(step.label, color = if (done || active) Color.White else Color(0xFF888888),
+                                    style = MaterialTheme.typography.bodyMedium)
+                            }
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        Text("Kuch dabana nahi hai — data aate hi app khud Home par le jayegi",
+                            style = MaterialTheme.typography.bodySmall, color = Color(0xFFBDBDBD))
+                        Spacer(Modifier.height(20.dp))
+                        OutlinedButton(onClick = { autoJob?.cancel() }) {
+                            Text("Cancel", color = Color.White)
+                        }
+                    }
+                }
+            }
         }
         Text(
-            "Login ke baad Attendance / Timetable / Marks page kholo, phir Sync dabao.",
+            "Login ke baad sab data khud sync hoga — website ghumna nahi padega.",
             Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
-        Button(onClick = {
-            val wv = webView
-            if (wv == null) { vm.toast("Portal abhi load ho raha hai"); return@Button }
-            loading = true
-            wv.evaluateJavascript(CuimsParser.EXTRACT_JS) { raw ->
-                scope.launch {
-                    val parsed = withContext(Dispatchers.Default) {
-                        val json = try {
-                            if (raw == null || raw == "null") "{}"
-                            else JSONObject("{\"v\":$raw}").optString("v")
-                        } catch (e: Exception) { "{}" }
-                        CuimsParser.parseExtractorJson(json)
-                    }
-                    loading = false
-                    if (parsed.isEmpty) {
-                        diag = parsed
-                    } else {
-                        result = parsed
-                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                    }
-                }
-            }
-        }, Modifier.fillMaxWidth().padding(horizontal = 16.dp).navigationBarsPadding().padding(bottom = 12.dp).height(54.dp), shape = RoundedCornerShape(14.dp)) {
+        Button(onClick = { autoRef.value() }, enabled = !autoRunning,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).navigationBarsPadding().padding(bottom = 12.dp).height(54.dp), shape = RoundedCornerShape(14.dp)) {
             Icon(Icons.Outlined.Sync, null); Spacer(Modifier.width(8.dp))
-            Text("Sync my data from this page", style = MaterialTheme.typography.labelLarge)
+            Text("Auto Sync — sab data ek saath", style = MaterialTheme.typography.labelLarge)
         }
         if (showPaste) {
             Spacer(Modifier.height(12.dp))
@@ -302,36 +486,61 @@ fun CuimsSyncScreen(vm: AppViewModel, back: () -> Unit, go: (String) -> Unit) {
         onDispose { CookieManager.getInstance().flush() }
     }
     diag?.let { d ->
-        AlertDialog(onDismissRequest = { diag = null }, title = { Text("Is page par data nahi mila") },
+        val isDashboard = d.pageType == "dashboard"
+        AlertDialog(onDismissRequest = { diag = null },
+            title = { Text("Data nahi mila") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Sync tabhi hoga jab portal me data wala page khula ho. Pehle login karo, phir Attendance / Timetable / Marks page kholo, phir Sync dabao.",
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        if (isDashboard)
+                            "Auto Sync me koi data nahi mila. Dobara try karo — sahi pages khud khulenge, data khud sync hoga."
+                        else
+                            "Auto Sync me koi data nahi mila. Login pakka karke dobara Auto Sync dabao.",
                         style = MaterialTheme.typography.bodyMedium)
-                    Text("Abhi khula page: ${d.pageTitle.ifBlank { "(title nahi mila)" }}",
+                    if (portalLoggedIn) {
+                        Button(onClick = { autoRef.value() },
+                                Modifier.fillMaxWidth().height(48.dp), shape = RoundedCornerShape(12.dp)) {
+                                Text("Auto Sync — sab data ek saath", style = MaterialTheme.typography.labelLarge)
+                            }
+                    }
+                    Text("Abhi khula page: ${d.pageTitle.ifBlank { "(title nahi mila)" }} (${d.pageType})",
                         style = MaterialTheme.typography.bodySmall)
                     Text("URL: ${d.pageUrl.ifBlank { currentUrl }}",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text("Tables mile: ${d.tablesFound} · Rows/blocks parse hue: ${d.rowsFound} · Subjects mile: 0",
+                    Text("Tables: ${d.tablesFound} · Rows: ${d.rowsFound} · Subjects: 0" +
+                        if (d.filteredCount > 0) " · ${d.filteredCount} bakwas rows filter hue" else "",
                         style = MaterialTheme.typography.bodySmall)
-                    if (d.headings.isNotEmpty())
-                        Text("Page headings: ${d.headings.joinToString(" · ")}", style = MaterialTheme.typography.bodySmall)
                     if (!portalLoggedIn)
                         Text("Lagta hai login abhi pura nahi hua — pehle UID, password aur captcha bhar kar login karo.",
                             style = MaterialTheme.typography.bodySmall, color = Palette.Orange)
                 }
             },
-            confirmButton = { Button(onClick = { diag = null }) { Text("Samajh gaya") } })
+            confirmButton = { TextButton(onClick = { diag = null }) { Text("Band karo") } })
     }
     result?.let { r ->
         AlertDialog(onDismissRequest = { result = null }, title = { Text("Review sync data") },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("${r.attendance.size} subjects · ${r.slots.size} classes · ${r.marks.size} marks mile. (Tables: ${r.tablesFound}, rows: ${r.rowsFound})",
+                    Text("${r.attendance.size} subjects · ${r.slots.size} classes · ${r.marks.size} marks · ${r.results.size} results mile. (Tables: ${r.tablesFound}, rows: ${r.rowsFound})",
                         style = MaterialTheme.typography.bodyMedium)
+                    r.profile?.takeIf { !it.isEmpty }?.let { p ->
+                        Text("Profile: " + listOf(p.name, p.course, p.section, p.mentor)
+                            .filter { it.isNotBlank() }.joinToString(" · ") +
+                            " (sirf khali fields bharenge)",
+                            style = MaterialTheme.typography.bodySmall, color = Palette.Green)
+                    }
+                    if (r.filteredCount > 0)
+                        Text("${r.filteredCount} bakwas rows filter hue (survey/documents/notice) — import nahi honge.",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     r.warnings.forEach { Text(it, style = MaterialTheme.typography.bodySmall, color = Palette.Orange) }
                     r.attendance.take(20).forEach { a ->
-                        Row {
-                            Text(a.name, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(a.name, style = MaterialTheme.typography.bodyMedium)
+                                if (a.code.isNotBlank())
+                                    Text(a.code, style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
                             Text("${a.attended}/${a.total}", style = MaterialTheme.typography.labelLarge)
                         }
                     }

@@ -212,6 +212,9 @@ fun HomeScreen(vm: AppViewModel, go: (String) -> Unit) {
                     Text("${summaries.size} subjects · synced ${relativeTime(lastSync?.at ?: 0)}",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
+                TextButton(onClick = { go("autosync") }) {
+                    Icon(Icons.Outlined.Sync, null, Modifier.size(18.dp)); Spacer(Modifier.width(4.dp)); Text("Auto Sync")
+                }
                 Box {
                     TextButton(onClick = { showSort = true }) {
                         Icon(Icons.Outlined.Tune, null, Modifier.size(18.dp)); Spacer(Modifier.width(4.dp)); Text("Filter")
@@ -435,6 +438,7 @@ fun MarksScreen(vm: AppViewModel, go: (String) -> Unit) {
     var selected by remember { mutableStateOf<MarksSummary?>(null) }
     var addingFor by remember { mutableStateOf<MarksSummary?>(null) }
     val withExams = marks.filter { it.exams > 0 }
+    val syllabusItems = vm.modules.collectAsState().value.filter { it.kind == "syllabus" }
     val avg = Logic.radarAverage(withExams.map { it.percent })
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
@@ -445,12 +449,12 @@ fun MarksScreen(vm: AppViewModel, go: (String) -> Unit) {
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Pill("${"%.1f".format(avg)}% avg", Palette.BrandRedBright)
-                IconButton(onClick = { go("sync") }) { Icon(Icons.Outlined.Refresh, "Sync from CUIMS") }
+                IconButton(onClick = { go("autosync") }) { Icon(Icons.Outlined.Refresh, "Auto Sync from CUIMS") }
             }
         }
         item {
             PortalCard(Modifier.fillMaxWidth()) {
-                if (withExams.size < 3) EmptyState("Marks data kam hai", "Kam se kam 3 subjects ke marks chahiye radar ke liye. CUIMS sync karo ya marks add karo.", "CUIMS Sync") { go("sync") }
+                if (withExams.size < 3) EmptyState("Marks data kam hai", "Kam se kam 3 subjects ke marks chahiye radar ke liye. CUIMS sync karo ya marks add karo.", "Auto Sync") { go("autosync") }
                 else RadarChart(withExams) { selected = it }
                 selected?.let { s ->
                     Spacer(Modifier.height(8.dp))
@@ -463,6 +467,21 @@ fun MarksScreen(vm: AppViewModel, go: (String) -> Unit) {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Pill("${marks.size} subjects", MaterialTheme.colorScheme.onSurfaceVariant)
                 Pill("${assessments.size} exams", MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        if (syllabusItems.isNotEmpty()) {
+            item {
+                Text("Syllabus", style = MaterialTheme.typography.headlineSmall)
+                Spacer(Modifier.height(4.dp))
+                Text("Portal se auto-sync hua syllabus", style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            itemsIndexed(syllabusItems, key = { _, it -> it.id }) { _, item ->
+                PortalCard(Modifier.fillMaxWidth()) {
+                    Text(item.title, style = MaterialTheme.typography.bodyMedium)
+                    if (item.body.isNotBlank()) Text(item.body, style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
         }
         itemsIndexed(marks, key = { _, m -> m.subjectId }) { i, m ->
@@ -592,6 +611,11 @@ fun ResultScreen(vm: AppViewModel, go: (String) -> Unit) {
     val results by vm.results.collectAsState()
     val semesters = (results.map { it.semester }.distinct().sorted() + listOf(0)).distinct()
     var sem by remember { mutableIntStateOf(0) }
+    // Data aate hi latest semester khud select ho — warna Sem 0 empty dikhta tha.
+    LaunchedEffect(results) {
+        if (results.isNotEmpty() && results.none { it.semester == sem })
+            sem = results.maxOf { it.semester }
+    }
     var semMenu by remember { mutableStateOf(false) }
     var adding by remember { mutableStateOf(false) }
     val semResults = results.filter { it.semester == sem }
