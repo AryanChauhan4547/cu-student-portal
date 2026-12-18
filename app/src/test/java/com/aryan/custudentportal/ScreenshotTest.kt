@@ -105,6 +105,11 @@ class ScreenshotTest {
         shot("marks") { MarksScreen(v) {} }
     }
 
+    @Test fun lock() {
+        shot("lock") { LockScreen(pinLength = 4, failedAttempts = 0, error = null,
+            biometricAvailable = false, onBiometric = {}) {} }
+    }
+
     @Test fun result() {
         val v = vm(); seedFixture(v)
         shot("result") { ResultScreen(v) {} }

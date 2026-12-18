@@ -40,6 +40,7 @@ class Prefs(private val context: Context) {
         it[booleanPreferencesKey("cgpaHidden")] = p.cgpaHidden
         it[booleanPreferencesKey("loggedIn")] = p.loggedIn
     }
+    suspend fun clear() = context.ds.edit { it.clear() }
 }
 
 class Repo(private val db: PortalDb) {

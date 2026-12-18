@@ -403,6 +403,7 @@ fun SettingsScreen(vm: AppViewModel, back: () -> Unit, go: (String) -> Unit) {
             Slider(profile.basicTarget.toFloat(), { vm.saveProfile(profile.copy(basicTarget = it.toInt())) },
                 valueRange = 60f..95f, steps = 34)
         }
+        SecuritySettingsCard(vm, go)
         PortalCard(Modifier.fillMaxWidth()) {
             Text("Data", style = MaterialTheme.typography.titleLarge); Spacer(Modifier.height(12.dp))
             Button(onClick = { go("sync") }, Modifier.fillMaxWidth()) { Text("CUIMS Sync") }
@@ -425,7 +426,7 @@ fun SettingsScreen(vm: AppViewModel, back: () -> Unit, go: (String) -> Unit) {
         }
         PortalCard(Modifier.fillMaxWidth()) {
             Text("About", style = MaterialTheme.typography.titleLarge); Spacer(Modifier.height(8.dp))
-            Text("CU Student Portal v1.2 — offline-first student companion. Saara data is phone ke local database me rehta hai; sync sirf tumhare CUIMS login session se, tumhare tap par hota hai.",
+            Text("CU Student Portal v1.3 — offline-first student companion. Saara data is phone ke local database me rehta hai; sync sirf tumhare CUIMS login session se, tumhare tap par hota hai.",
                 style = MaterialTheme.typography.bodyMedium)
         }
     }

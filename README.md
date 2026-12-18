@@ -8,9 +8,9 @@ and a digital ID reference card. Everything in one app, always available offline
 
 ## Screenshots
 
-| Login | Home | TimeTable | Marks | Result |
-|---|---|---|---|---|
-| ![Login](docs/screenshots/login.png) | ![Home](docs/screenshots/home.png) | ![TimeTable](docs/screenshots/timetable.png) | ![Marks](docs/screenshots/marks.png) | ![Result](docs/screenshots/result.png) |
+| Login | Home | TimeTable | Marks | Result | App Lock |
+|---|---|---|---|---|---|
+| ![Login](docs/screenshots/login.png) | ![Home](docs/screenshots/home.png) | ![TimeTable](docs/screenshots/timetable.png) | ![Marks](docs/screenshots/marks.png) | ![Result](docs/screenshots/result.png) | ![App Lock](docs/screenshots/lock.png) |
 
 *Screenshots use generic sample data.*
 
@@ -83,6 +83,15 @@ and a digital ID reference card. Everything in one app, always available offline
   portal page you opened, and nothing is imported without your review.
 - The only network destination the app opens is the official portal domain
   (`cuchd.in`). Backups leave the phone only when you export them yourself.
+- **App PIN lock (v1.3):** optional 4-6 digit PIN protects local data if the
+  phone is stolen. The PIN is stored only as a salted PBKDF2 hash, never plain.
+  Optional biometric unlock, re-lock after a background timeout, and
+  **5 wrong PIN attempts wipe all local data** (database, profile/UID, CUIMS
+  session, files). The failed-attempt counter survives app restarts.
+- **Root check (v1.3):** on a rooted device the app refuses to show data
+  (best-effort detection; data is not deleted, unroot and reopen).
+- Screenshots are blocked on the lock and login screens; a Settings toggle
+  can block them across the whole app.
 
 ## Tech stack
 
