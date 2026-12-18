@@ -24,6 +24,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.aryan.custudentportal.domain.AutoSync
 import com.aryan.custudentportal.domain.CuimsParser
+import com.aryan.custudentportal.domain.LoginDetect
 import com.aryan.custudentportal.domain.ParseResult
 import com.aryan.custudentportal.domain.UidAutofill
 import kotlinx.coroutines.delay
@@ -50,15 +51,6 @@ object CuimsWebViewHolder {
     var webView: WebView? = null
     var loadedOnce: Boolean = false
 }
-
-private const val LOGIN_STATE_JS = """
-(function(){
-  var pw=document.querySelector('input[type=password]');
-  var txt=(document.body?document.body.innerText:'').toLowerCase();
-  var loggedIn=!pw && (txt.indexOf('logout')>=0||txt.indexOf('dashboard')>=0||txt.indexOf('attendance')>=0&&txt.indexOf('timetable')>=0);
-  return loggedIn?'loggedin':'login';
-})()
-"""
 
 private fun navClickJs(keyword: String): String = navClickJs(listOf(keyword))
 
@@ -99,6 +91,8 @@ fun CuimsSyncScreen(vm: AppViewModel, back: () -> Unit, autoStart: Boolean = fal
     var autoStep by remember { mutableStateOf("") }
     var autoDone by remember { mutableStateOf<List<String>>(emptyList()) }
     var autoArmed by remember { mutableStateOf(autoStart) }
+    var passwordSeen by remember { mutableStateOf(false) }
+    var autoTriggered by remember { mutableStateOf(false) }
     val autoRef = remember { mutableStateOf<() -> Unit>({}) }
     var autoJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
 
@@ -176,14 +170,15 @@ fun CuimsSyncScreen(vm: AppViewModel, back: () -> Unit, autoStart: Boolean = fal
             catch (e: Exception) { false }
     }
 
-    fun startAutoSync() {
+    fun startAutoSync(force: Boolean = false) {
         if (autoRunning) return
-        if (!portalLoggedIn) {
+        if (!portalLoggedIn && !force) {
             autoArmed = true
             vm.toast("Pehle login karo — login hote hi Auto Sync khud chalega")
             return
         }
         autoArmed = false
+        autoTriggered = true
         autoRunning = true
         autoDone = emptyList()
         diag = null
@@ -233,8 +228,84 @@ fun CuimsSyncScreen(vm: AppViewModel, back: () -> Unit, autoStart: Boolean = fal
     }
     autoRef.value = { startAutoSync() }
 
-    LaunchedEffect(autoStart) {
-        if (autoStart) { delay(1200); autoRef.value() }
+    suspend fun probeSignals(): LoginDetect.Signals? {
+        val wv = webView ?: return null
+        val latch = kotlinx.coroutines.CompletableDeferred<String>()
+        wv.evaluateJavascript(LoginDetect.PROBE_JS) { raw ->
+            val json = try {
+                if (raw == null || raw == "null") "{}"
+                else JSONObject("{\"v\":$raw}").optString("v")
+            } catch (e: Exception) { "{}" }
+            latch.complete(json)
+        }
+        val json = try { kotlinx.coroutines.withTimeout(3000) { latch.await() } }
+            catch (e: Exception) { return null }
+        return try {
+            val o = JSONObject(json)
+            LoginDetect.Signals(
+                hasPasswordField = o.optBoolean("pw", false),
+                url = o.optString("url", currentUrl),
+                text = o.optString("text", ""),
+                passwordWasPresent = passwordSeen
+            )
+        } catch (e: Exception) { null }
+    }
+
+    fun handleSignals(sig: LoginDetect.Signals, triggerAuto: Boolean = true) {
+        if (sig.hasPasswordField) {
+            passwordSeen = true
+            portalLoggedIn = false
+            autoTriggered = false
+            return
+        }
+        if (LoginDetect.isLoggedIn(sig)) {
+            val justLoggedIn = !portalLoggedIn
+            portalLoggedIn = true
+            advancing = false
+            if (!vm.profile.value.loggedIn)
+                vm.saveProfile(vm.profile.value.copy(loggedIn = true))
+            if (triggerAuto && !autoTriggered && !autoRunning) {
+                autoTriggered = true
+                if (justLoggedIn) vm.toast("Login ho gaya — Auto Sync shuru ho raha hai")
+                startAutoSync()
+            }
+        }
+    }
+
+    // Button tap: re-probe the LIVE page, never trust a stale flag (v1.5 bug:
+    // logged-in dashboard + tap = "Pehle login karo"). If detection is still
+    // uncertain but no password/UID page is showing, user tap is the override.
+    fun onAutoSyncTap() {
+        if (autoRunning) return
+        scope.launch {
+            val sig = probeSignals()
+            if (sig != null) handleSignals(sig, triggerAuto = false)
+            when {
+                portalLoggedIn -> startAutoSync()
+                sig != null && !sig.hasPasswordField &&
+                    !sig.text.lowercase().contains("enter user id") -> {
+                    portalLoggedIn = true
+                    startAutoSync(force = true)
+                }
+                else -> {
+                    autoArmed = true
+                    vm.toast("Pehle login karo — login hote hi Auto Sync khud chalega")
+                }
+            }
+        }
+    }
+    val tapRef = remember { mutableStateOf<() -> Unit>({}) }
+    tapRef.value = { onAutoSyncTap() }
+
+    // Poll ~1s: SPA dashboard renders after onPageFinished, so one-shot
+    // detection missed it. Login (or already-logged-in session) auto-starts
+    // sync with no tap; autoTriggered guards double-runs and cancel loops.
+    LaunchedEffect(webView) {
+        if (webView == null) return@LaunchedEffect
+        while (true) {
+            if (!autoRunning) probeSignals()?.let { handleSignals(it) }
+            delay(1000)
+        }
     }
 
     Column(Modifier.fillMaxSize().imePadding()) {
@@ -281,7 +352,7 @@ fun CuimsSyncScreen(vm: AppViewModel, back: () -> Unit, autoStart: Boolean = fal
                 Text("Login ho gaya ✓ Auto Sync sab data khud le aayega — Profile, Attendance, Timetable, Marks, Result.",
                     style = MaterialTheme.typography.bodySmall, color = Palette.Green)
                 Spacer(Modifier.height(6.dp))
-                Button(onClick = { autoRef.value() }, enabled = !autoRunning,
+                Button(onClick = { tapRef.value() }, enabled = !autoRunning,
                     modifier = Modifier.fillMaxWidth().height(48.dp), shape = RoundedCornerShape(12.dp)) {
                     Icon(Icons.Outlined.Sync, null); Spacer(Modifier.width(8.dp))
                     Text("Auto Sync — sab data ek saath", style = MaterialTheme.typography.labelLarge)
@@ -333,24 +404,8 @@ fun CuimsSyncScreen(vm: AppViewModel, back: () -> Unit, autoStart: Boolean = fal
                             // UID saved in-app -> fill ONLY the User Id field and click
                             // NEXT once, landing directly on password + captcha.
                             // Password/captcha are never touched; final login is never clicked.
-                            // Login success detection: no password field + dashboard markers.
-                            v?.evaluateJavascript(LOGIN_STATE_JS) { r ->
-                                if (r != null && r.contains("loggedin")) {
-                                    val justLoggedIn = !portalLoggedIn
-                                    portalLoggedIn = true
-                                    advancing = false
-                                    if (!vm.profile.value.loggedIn)
-                                        vm.saveProfile(vm.profile.value.copy(loggedIn = true))
-                                    // Login hote hi Auto Sync khud chalega (armed ho ya
-                                    // abhi-abhi login hua ho). Password/captcha kabhi
-                                    // app nahi bharta — ye sirf data pages ghumta hai.
-                                    if (autoArmed || justLoggedIn) {
-                                        if (justLoggedIn && !autoArmed)
-                                            vm.toast("Login ho gaya — Auto Sync shuru ho raha hai")
-                                        scope.launch { delay(1000); autoRef.value() }
-                                    }
-                                }
-                            }
+                            // Login detection also runs on the 1s poll; probe now too.
+                            scope.launch { probeSignals()?.let { handleSignals(it) } }
                             val uid = vm.profile.value.uid.trim()
                             if (uid.isNotEmpty() && v != null) {
                                 advancing = true
@@ -396,7 +451,7 @@ fun CuimsSyncScreen(vm: AppViewModel, back: () -> Unit, autoStart: Boolean = fal
             }, modifier = Modifier.fillMaxSize())
             if (advancing) {
                 Box(
-                    Modifier.fillMaxSize().background(Color(0xE6050505)),
+                    Modifier.fillMaxSize().background(Color(0xFF050505)),
                     contentAlignment = Alignment.Center
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -412,7 +467,7 @@ fun CuimsSyncScreen(vm: AppViewModel, back: () -> Unit, autoStart: Boolean = fal
             }
             if (autoRunning) {
                 Box(
-                    Modifier.fillMaxSize().background(Color(0xE6050505)),
+                    Modifier.fillMaxSize().background(Color(0xFF050505)),
                     contentAlignment = Alignment.Center
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally,
@@ -461,7 +516,7 @@ fun CuimsSyncScreen(vm: AppViewModel, back: () -> Unit, autoStart: Boolean = fal
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
-        Button(onClick = { autoRef.value() }, enabled = !autoRunning,
+        Button(onClick = { tapRef.value() }, enabled = !autoRunning,
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).navigationBarsPadding().padding(bottom = 12.dp).height(54.dp), shape = RoundedCornerShape(14.dp)) {
             Icon(Icons.Outlined.Sync, null); Spacer(Modifier.width(8.dp))
             Text("Auto Sync — sab data ek saath", style = MaterialTheme.typography.labelLarge)
@@ -498,7 +553,7 @@ fun CuimsSyncScreen(vm: AppViewModel, back: () -> Unit, autoStart: Boolean = fal
                             "Auto Sync me koi data nahi mila. Login pakka karke dobara Auto Sync dabao.",
                         style = MaterialTheme.typography.bodyMedium)
                     if (portalLoggedIn) {
-                        Button(onClick = { autoRef.value() },
+                        Button(onClick = { diag = null; tapRef.value() },
                                 Modifier.fillMaxWidth().height(48.dp), shape = RoundedCornerShape(12.dp)) {
                                 Text("Auto Sync — sab data ek saath", style = MaterialTheme.typography.labelLarge)
                             }

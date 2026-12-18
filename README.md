@@ -64,7 +64,7 @@ and a digital ID reference card. Everything in one app, always available offline
    on the login screen, it is filled in and the NEXT step is taken for you, so
    you land directly on the password + captcha step. Enter those there,
    exactly as you would in a browser. (v1.4)
-3. **Auto Sync (v1.5):** as soon as login succeeds, the app automatically
+3. **Auto Sync (v1.5, login detection fixed v1.6):** as soon as login succeeds, the app automatically
    syncs Profile → Attendance → Timetable → Marks → Syllabus → Result →
    Date Sheet → Notices → Messages → Fees → Leaves → Hostel & Mess behind a
    progress screen, imports everything, and takes you straight Home — no
