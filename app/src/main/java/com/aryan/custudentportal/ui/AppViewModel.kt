@@ -53,8 +53,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun importParsed(r: ParseResult, replace: Boolean, source: String, onDone: (Int) -> Unit = {}) =
         viewModelScope.launch {
             val n = repo.importParsed(r, replace, source)
-            prefs.save(profile.value.copy(loggedIn = true))
-            toast("Synced $n records")
+            if (n > 0) {
+                prefs.save(profile.value.copy(loggedIn = true))
+                toast("Sync ho gaya: ${r.attendance.size} subjects, ${r.slots.size} classes, ${r.marks.size} marks")
+            } else {
+                toast("Kuch import nahi hua — data wala page khol kar phir Sync dabao")
+            }
             onDone(n)
         }
 
@@ -143,6 +147,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 android.webkit.CookieManager.getInstance().removeAllCookies(null)
                 android.webkit.CookieManager.getInstance().flush()
                 android.webkit.WebStorage.getInstance().deleteAllData()
+                CuimsWebViewHolder.loadedOnce = false
+                CuimsWebViewHolder.webView?.loadUrl("about:blank")
             } catch (e: Exception) { /* best effort */ }
         }
         withContext(Dispatchers.IO) {

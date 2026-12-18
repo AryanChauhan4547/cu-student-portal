@@ -71,13 +71,13 @@ fun LoginScreen(vm: AppViewModel, onCuimsLogin: () -> Unit) {
         PortalCard(Modifier.fillMaxWidth()) {
             Text("CUIMS se login karo", style = MaterialTheme.typography.titleLarge)
             Spacer(Modifier.height(4.dp))
-            Text("Official CUIMS page app ke andar khulega. UID, password aur captcha tum wahi official page par daloge — ye app tumhara password kabhi nahi leta, store nahi karta.",
+            Text("UID yahan bharo, phir seedha password + captcha wala page khulega. Password ye app kabhi nahi leta, store nahi karta — wo tum official page par daloge.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.height(16.dp))
-            OutlinedTextField(uid, { uid = it }, label = { Text("University UID (optional)") },
+            OutlinedTextField(uid, { uid = it }, label = { Text("University UID") },
                 singleLine = true, modifier = Modifier.fillMaxWidth(),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text),
-                supportingText = { Text("Sirf is phone par save hota hai, prefill ke liye") })
+                supportingText = { Text("Sirf is phone par save hota hai — UID wala page skip ho jayega") })
             Spacer(Modifier.height(14.dp))
             Button(onClick = {
                 vm.saveProfile(profile.copy(uid = uid.trim()))

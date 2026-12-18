@@ -421,6 +421,7 @@ fun SettingsScreen(vm: AppViewModel, back: () -> Unit, go: (String) -> Unit) {
                 android.webkit.CookieManager.getInstance().removeAllCookies(null)
                 android.webkit.CookieManager.getInstance().flush()
                 android.webkit.WebStorage.getInstance().deleteAllData()
+                CuimsWebViewHolder.loadedOnce = false; CuimsWebViewHolder.webView?.loadUrl("about:blank")
                 vm.saveProfile(profile.copy(loggedIn = false)); go("login")
             }, Modifier.fillMaxWidth()) { Text("Logout (data phone par rahega)") }
         }

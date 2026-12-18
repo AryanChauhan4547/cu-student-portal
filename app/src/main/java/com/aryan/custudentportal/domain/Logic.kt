@@ -68,8 +68,15 @@ data class ParseResult(
     val attendance: List<ParsedAttendance> = emptyList(),
     val slots: List<ParsedSlot> = emptyList(),
     val marks: List<ParsedMark> = emptyList(),
-    val warnings: List<String> = emptyList()
-)
+    val warnings: List<String> = emptyList(),
+    val pageTitle: String = "",
+    val pageUrl: String = "",
+    val tablesFound: Int = 0,
+    val rowsFound: Int = 0,
+    val headings: List<String> = emptyList()
+) {
+    val isEmpty get() = attendance.isEmpty() && slots.isEmpty() && marks.isEmpty()
+}
 
 object CuimsParser {
     private val codeRe = Regex("""\b\d{2}[A-Z]{2,6}\s*[-–]\s*\d{2,4}[A-Z]?\b|\b[A-Z]{2,7}\s*[-–]\s*\d{2,4}[A-Z]?\b""")
@@ -103,12 +110,42 @@ object CuimsParser {
             // Marks line: a/b pattern
             val frac = Regex("""(\d+(?:\.\d+)?)\s*/\s*(\d+(?:\.\d+)?)""").find(line)
             val code = codeRe.find(line)?.value?.replace(" ", "") ?: ""
-            if (frac != null && (low.contains("mst") || low.contains("quiz") || low.contains("test") || low.contains("exam") || low.contains("assignment") || code.isNotEmpty())) {
+            val examWords = low.contains("mst") || low.contains("quiz") || low.contains("test") || low.contains("exam") || low.contains("assignment") || low.contains("marks obtained")
+            val attWords = low.contains("attendance") || low.contains("present") || low.contains("absent") || low.contains("attended") || low.contains("leaves") || Regex("""\d+(?:\.\d+)?\s*%""").containsMatchIn(line)
+            if (frac != null && !examWords && (attWords || code.isNotEmpty())) {
+                // Combined attended/total like "PL/SQL Lab 26CAP-602 19/25 76%"
+                val attended = frac.groupValues[1].toDouble().toInt()
+                val total = frac.groupValues[2].toDouble().toInt()
+                val pctF = Regex("""(\d+(?:\.\d+)?)\s*%""").find(line)?.groupValues?.get(1)?.toDoubleOrNull()
+                var name = line.substringBefore(frac.value).let { if (code.isEmpty()) it else it.replace(code, " ") }
+                    .replace(Regex("""[-–|•·]"""), " ").replace(Regex("""\s+"""), " ").trim()
+                name = name.replace(Regex("""(?i)\b(present|absent|total|attended|held|percentage|attendance|leaves)\b"""), " ")
+                    .replace(Regex("""\s+"""), " ").trim()
+                if (name.length >= 3 && total > 0 && attended in 0..total) {
+                    att += ParsedAttendance(name, code, attended, total, pctF)
+                    continue
+                }
+            }
+            if (frac != null && examWords) {
                 val namePart = line.substringBefore(frac.value).let { if (code.isEmpty()) it else it.replace(code, " ") }.replace(Regex("""[-–|•·]"""), " ")
                     .replace(Regex("""\s+"""), " ").trim()
                 if (namePart.isNotBlank()) {
                     marks += ParsedMark(namePart, code, "Exam", frac.groupValues[1].toDouble(), frac.groupValues[2].toDouble())
                     continue
+                }
+            }
+            // Percentage-only row: "Advanced DBMS 26CAT-601 79%" (no attended/total)
+            val pctOnly = Regex("""(\d+(?:\.\d+)?)\s*%""").find(line)?.groupValues?.get(1)?.toDoubleOrNull()
+            if (pctOnly != null && code.isNotEmpty() && frac == null) {
+                val otherNums = Regex("""\d+""").findAll(line.replace(code, " ").replace(Regex("""\d+(?:\.\d+)?\s*%"""), " ")).count()
+                if (otherNums == 0) {
+                    var name = line.replace(code, " ").replace(Regex("""\d+(?:\.\d+)?\s*%"""), " ")
+                        .replace(Regex("""[-–|•·]"""), " ").replace(Regex("""\s+"""), " ").trim()
+                    if (name.length >= 3) {
+                        att += ParsedAttendance(name, code, pctOnly.toInt(), 100, pctOnly)
+                        warn += "$name: sirf percentage mila, attended/total nahi — 100 me se dikhaya hai, asal numbers ke liye Attendance page sync karo"
+                        continue
+                    }
                 }
             }
             // Attendance line: name [code] numbers... percent?
@@ -147,8 +184,9 @@ object CuimsParser {
     val EXTRACT_JS = """
 (function(){
   try{
-    var out={source:'cuims-webview',exported_at:new Date().toISOString(),page_title:document.title,url:location.href,tables:[]};
+    var out={source:'cuims-webview',exported_at:new Date().toISOString(),page_title:document.title,url:location.href,tables:[],blocks:[],headings:[]};
     var tables=document.querySelectorAll('table');
+    out.tables_found=tables.length;
     for(var i=0;i<tables.length && out.tables.length<12;i++){
       var rows=[];var trs=tables[i].querySelectorAll('tr');
       for(var j=0;j<trs.length && rows.length<200;j++){
@@ -156,7 +194,24 @@ object CuimsParser {
         for(var k=0;k<tds.length;k++){cells.push((tds[k].innerText||'').replace(/\s+/g,' ').trim());}
         if(cells.some(function(c){return c.length>0;}))rows.push(cells);
       }
-      if(rows.length>1)out.tables.push(rows);
+      if(rows.length>0)out.tables.push(rows);
+    }
+    // Div/card grids (CUIMS may not use <table>): leaf-ish visible blocks with digits.
+    var seen={};
+    var els=document.querySelectorAll('div,li,section,article,tr');
+    for(var i=0;i<els.length && out.blocks.length<300;i++){
+      var el=els[i];
+      if(el.querySelectorAll('div,li,section,article').length>4)continue;
+      var t=(el.innerText||'').replace(/\s+/g,' ').trim();
+      if(t.length<8||t.length>220)continue;
+      if(!/\d/.test(t))continue;
+      if(seen[t])continue;seen[t]=1;
+      out.blocks.push(t);
+    }
+    var hs=document.querySelectorAll('h1,h2,h3,h4,[class*=title],[class*=heading]');
+    for(var i=0;i<hs.length && out.headings.length<8;i++){
+      var h=(hs[i].innerText||'').replace(/\s+/g,' ').trim();
+      if(h.length>=3&&h.length<=80&&out.headings.indexOf(h)<0)out.headings.push(h);
     }
     out.text=(document.body?document.body.innerText:'').slice(0,60000);
     return JSON.stringify(out);
@@ -164,24 +219,46 @@ object CuimsParser {
 })()
 """.trimIndent()
 
-    /** Convert extractor JSON (tables + text) into ParseResult via text parser on rows. */
+    /** Convert extractor JSON (tables + div blocks + text) into ParseResult with diagnostics. */
     fun parseExtractorJson(json: String): ParseResult {
         return try {
             val obj = org.json.JSONObject(json)
             if (obj.has("error")) return ParseResult(warnings = listOf("Extractor error: " + obj.optString("error")))
             val sb = StringBuilder()
+            var rowsFound = 0
             val tables = obj.optJSONArray("tables")
             if (tables != null) for (i in 0 until tables.length()) {
                 val rows = tables.optJSONArray(i) ?: continue
                 for (j in 0 until rows.length()) {
                     val cells = rows.optJSONArray(j) ?: continue
+                    rowsFound++
                     val parts = (0 until cells.length()).map { cells.optString(it) }
                     sb.append(parts.joinToString("  ")).append('\n')
                 }
             }
-            val fromTables = parse(sb.toString())
-            if (fromTables.attendance.isNotEmpty() || fromTables.slots.isNotEmpty() || fromTables.marks.isNotEmpty()) fromTables
-            else parse(obj.optString("text"))
+            val blocks = obj.optJSONArray("blocks")
+            if (blocks != null) for (i in 0 until blocks.length()) {
+                sb.append(blocks.optString(i)).append('\n'); rowsFound++
+            }
+            val structured = parse(sb.toString())
+            val fromText = parse(obj.optString("text"))
+            val att = (structured.attendance + fromText.attendance)
+                .associateBy { (it.code.ifBlank { it.name }).lowercase() }.values.toList()
+            val slots = (structured.slots + fromText.slots)
+                .distinctBy { "${it.day}-${it.startMin}-${it.subject.lowercase()}" }
+            val marks = (structured.marks + fromText.marks)
+                .distinctBy { "${it.subject.lowercase()}-${it.exam}-${it.marks}/${it.maxMarks}" }
+            val headings = mutableListOf<String>()
+            obj.optJSONArray("headings")?.let { h -> for (i in 0 until h.length()) headings += h.optString(i) }
+            ParseResult(
+                att, slots, marks,
+                (structured.warnings + fromText.warnings).distinct(),
+                pageTitle = obj.optString("page_title"),
+                pageUrl = obj.optString("url"),
+                tablesFound = obj.optInt("tables_found", tables?.length() ?: 0),
+                rowsFound = rowsFound,
+                headings = headings
+            )
         } catch (e: Exception) {
             ParseResult(warnings = listOf("Data parse nahi hua: ${e.message}"))
         }
