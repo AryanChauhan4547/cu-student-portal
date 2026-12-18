@@ -37,7 +37,7 @@ import org.json.JSONObject
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun CuimsSyncScreen(vm: AppViewModel, back: () -> Unit, go: (String) -> Unit) {
-    var url by remember { mutableStateOf("https://uims.cuchd.in") }
+    var url by remember { mutableStateOf("https://students.cuchd.in") }
     var currentUrl by remember { mutableStateOf("") }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -45,54 +45,70 @@ fun CuimsSyncScreen(vm: AppViewModel, back: () -> Unit, go: (String) -> Unit) {
     var pasteText by remember { mutableStateOf("") }
     var showPaste by remember { mutableStateOf(false) }
     var replace by remember { mutableStateOf(false) }
+    val profile by vm.profile.collectAsState()
     val scope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
     var webView by remember { mutableStateOf<WebView?>(null) }
 
-    Column(Modifier.fillMaxSize().padding(20.dp)) {
-        TopBar("CUIMS Sync", back) {
+    Column(Modifier.fillMaxSize().imePadding()) {
+        // Slim header only — official login page gets nearly the whole screen.
+        Row(
+            Modifier.fillMaxWidth()
+                .padding(start = 4.dp, end = 4.dp, top = 4.dp, bottom = 2.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = back) { Icon(Icons.Outlined.ArrowBack, "Back") }
+            Icon(Icons.Outlined.Lock, null, tint = Palette.Green, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Column(Modifier.weight(1f)) {
+                Text("Official CUIMS Login", style = MaterialTheme.typography.titleMedium, maxLines = 1)
+                Text(
+                    currentUrl.removePrefix("https://").substringBefore("/").ifBlank { "students.cuchd.in" } +
+                        " · password app kabhi nahi leta",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1
+                )
+            }
+            IconButton(onClick = { showPaste = !showPaste }) {
+                Icon(Icons.Outlined.ContentPaste, "Paste data instead")
+            }
             IconButton(onClick = { webView?.reload() }) { Icon(Icons.Outlined.Refresh, "Reload portal") }
         }
-        PortalCard(Modifier.fillMaxWidth()) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Outlined.Lock, null, tint = Palette.Green)
-                Spacer(Modifier.width(10.dp))
-                Text("Login official CUIMS page par hoga. Password ye app kabhi nahi leta. Login ke baad Attendance / Timetable / Marks page kholo, phir neeche Sync dabao.",
-                    style = MaterialTheme.typography.bodySmall)
-            }
-            Spacer(Modifier.height(12.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                FilterChip(url.contains("uims"), { url = "https://uims.cuchd.in"; webView?.loadUrl(url) },
-                    label = { Text("uims.cuchd.in") })
-                FilterChip(url.contains("students"), { url = "https://students.cuchd.in"; webView?.loadUrl(url) },
-                    label = { Text("students.cuchd.in") })
-                Spacer(Modifier.weight(1f))
-                TextButton(onClick = { showPaste = !showPaste }) { Text("Paste data") }
-            }
-            if (currentUrl.isNotBlank()) Text(currentUrl, style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            FilterChip(url.contains("students"), { url = "https://students.cuchd.in"; webView?.loadUrl(url) },
+                label = { Text("students.cuchd.in", style = MaterialTheme.typography.labelSmall) },
+                modifier = Modifier.height(32.dp))
+            FilterChip(url.contains("uims"), { url = "https://uims.cuchd.in"; webView?.loadUrl(url) },
+                label = { Text("uims.cuchd.in", style = MaterialTheme.typography.labelSmall) },
+                modifier = Modifier.height(32.dp))
         }
-        Spacer(Modifier.height(12.dp))
-        if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if (loading) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp))
         error?.let {
-            PortalCard(Modifier.fillMaxWidth()) {
-                Text("Portal load nahi hua", style = MaterialTheme.typography.titleMedium, color = Palette.Red)
-                Text(it, style = MaterialTheme.typography.bodySmall)
-                Spacer(Modifier.height(8.dp))
-                Button(onClick = { error = null; webView?.reload() }) { Text("Retry") }
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Portal load nahi hua: $it", Modifier.weight(1f),
+                    style = MaterialTheme.typography.bodySmall, color = Palette.Red, maxLines = 2)
+                TextButton(onClick = { error = null; webView?.reload() }) { Text("Retry") }
             }
-            Spacer(Modifier.height(12.dp))
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             AndroidView(factory = { ctx ->
                 WebView(ctx).apply {
                     settings.javaScriptEnabled = true
                     settings.domStorageEnabled = true
+                    settings.databaseEnabled = true
+                    settings.cacheMode = android.webkit.WebSettings.LOAD_DEFAULT
                     settings.loadWithOverviewMode = true
                     settings.useWideViewPort = true
                     settings.setSupportZoom(true)
                     settings.builtInZoomControls = true
                     settings.displayZoomControls = false
+                    settings.textZoom = 100
                     CookieManager.getInstance().setAcceptCookie(true)
                     CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
                     webChromeClient = WebChromeClient()
@@ -103,6 +119,24 @@ fun CuimsSyncScreen(vm: AppViewModel, back: () -> Unit, go: (String) -> Unit) {
                         override fun onPageFinished(v: WebView?, u: String?) {
                             loading = false; currentUrl = u ?: ""
                             CookieManager.getInstance().flush()
+                            // Auto-fill ONLY the UID/User Id field from the UID saved in-app.
+                            // Password and captcha fields are never touched; nothing is submitted.
+                            val uid = profile.uid.trim()
+                            if (uid.isNotEmpty() && v != null) {
+                                val js = "(function(){var val=" + JSONObject.quote(uid) + ";" +
+                                    "var els=document.querySelectorAll('input');" +
+                                    "for(var i=0;i<els.length;i++){var e=els[i];var t=(e.type||'text').toLowerCase();" +
+                                    "if(t==='password'||t==='hidden'||t==='submit'||t==='button'||t==='checkbox'||t==='radio')continue;" +
+                                    "var hay=((e.id||'')+' '+(e.name||'')+' '+(e.placeholder||'')+' '+(e.getAttribute('aria-label')||'')).toLowerCase();" +
+                                    "if(/captcha|password|otp/.test(hay))continue;" +
+                                    "if(/user|uid|login/.test(hay)&&!e.value){" +
+                                    "var setter=Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,'value').set;" +
+                                    "setter.call(e,val);" +
+                                    "e.dispatchEvent(new Event('input',{bubbles:true}));" +
+                                    "e.dispatchEvent(new Event('change',{bubbles:true}));" +
+                                    "break;}}})()"
+                                v.evaluateJavascript(js, null)
+                            }
                         }
                         override fun onReceivedError(v: WebView?, req: WebResourceRequest?, e: WebResourceError?) {
                             if (req?.isForMainFrame == true) {
@@ -116,7 +150,12 @@ fun CuimsSyncScreen(vm: AppViewModel, back: () -> Unit, go: (String) -> Unit) {
                 }
             }, modifier = Modifier.fillMaxSize())
         }
-        Spacer(Modifier.height(12.dp))
+        Text(
+            "Login ke baad Attendance / Timetable / Marks page kholo, phir Sync dabao.",
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
         Button(onClick = {
             val wv = webView
             if (wv == null) { vm.toast("Portal abhi load ho raha hai"); return@Button }
@@ -139,14 +178,14 @@ fun CuimsSyncScreen(vm: AppViewModel, back: () -> Unit, go: (String) -> Unit) {
                     }
                 }
             }
-        }, Modifier.fillMaxWidth().height(54.dp), shape = RoundedCornerShape(14.dp)) {
+        }, Modifier.fillMaxWidth().padding(horizontal = 16.dp).navigationBarsPadding().padding(bottom = 12.dp).height(54.dp), shape = RoundedCornerShape(14.dp)) {
             Icon(Icons.Outlined.Sync, null); Spacer(Modifier.width(8.dp))
             Text("Sync my data from this page", style = MaterialTheme.typography.labelLarge)
         }
         if (showPaste) {
             Spacer(Modifier.height(12.dp))
             OutlinedTextField(pasteText, { pasteText = it }, label = { Text("CUIMS page ka text paste karo") },
-                modifier = Modifier.fillMaxWidth().height(120.dp))
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).height(120.dp))
             Spacer(Modifier.height(8.dp))
             OutlinedButton(onClick = {
                 scope.launch {
@@ -155,10 +194,13 @@ fun CuimsSyncScreen(vm: AppViewModel, back: () -> Unit, go: (String) -> Unit) {
                         vm.toast("Paste me data nahi mila — attendance table copy karke dekho")
                     else result = parsed
                 }
-            }, Modifier.fillMaxWidth()) { Text("Parse & review") }
+            }, Modifier.fillMaxWidth().padding(horizontal = 16.dp)) { Text("Parse & review") }
         }
     }
 
+    DisposableEffect(Unit) {
+        onDispose { CookieManager.getInstance().flush() }
+    }
     result?.let { r ->
         AlertDialog(onDismissRequest = { result = null }, title = { Text("Review sync data") },
             text = {

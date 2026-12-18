@@ -76,7 +76,7 @@ fun AppRoot(vm: AppViewModel) {
     Scaffold(
         snackbarHost = { SnackbarHost(snackbar) },
         bottomBar = {
-            if (current != "login") {
+            if (current != "login" && current != "sync") {
                 Surface(color = MaterialTheme.colorScheme.surface, tonalElevation = 2.dp) {
                     Row(
                         Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 12.dp, vertical = 10.dp),

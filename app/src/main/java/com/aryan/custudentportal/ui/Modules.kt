@@ -417,12 +417,15 @@ fun SettingsScreen(vm: AppViewModel, back: () -> Unit, go: (String) -> Unit) {
             }
             Spacer(Modifier.height(10.dp))
             OutlinedButton(onClick = {
+                android.webkit.CookieManager.getInstance().removeAllCookies(null)
+                android.webkit.CookieManager.getInstance().flush()
+                android.webkit.WebStorage.getInstance().deleteAllData()
                 vm.saveProfile(profile.copy(loggedIn = false)); go("login")
             }, Modifier.fillMaxWidth()) { Text("Logout (data phone par rahega)") }
         }
         PortalCard(Modifier.fillMaxWidth()) {
             Text("About", style = MaterialTheme.typography.titleLarge); Spacer(Modifier.height(8.dp))
-            Text("CU Student Portal v1.1 — offline-first student companion. Saara data is phone ke local database me rehta hai; sync sirf tumhare CUIMS login session se, tumhare tap par hota hai.",
+            Text("CU Student Portal v1.2 — offline-first student companion. Saara data is phone ke local database me rehta hai; sync sirf tumhare CUIMS login session se, tumhare tap par hota hai.",
                 style = MaterialTheme.typography.bodyMedium)
         }
     }
