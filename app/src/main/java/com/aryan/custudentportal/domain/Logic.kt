@@ -104,7 +104,7 @@ object CuimsParser {
             val frac = Regex("""(\d+(?:\.\d+)?)\s*/\s*(\d+(?:\.\d+)?)""").find(line)
             val code = codeRe.find(line)?.value?.replace(" ", "") ?: ""
             if (frac != null && (low.contains("mst") || low.contains("quiz") || low.contains("test") || low.contains("exam") || low.contains("assignment") || code.isNotEmpty())) {
-                val namePart = line.substringBefore(frac.value).replace(code, " ").replace(Regex("""[-–|•·]"""), " ")
+                val namePart = line.substringBefore(frac.value).let { if (code.isEmpty()) it else it.replace(code, " ") }.replace(Regex("""[-–|•·]"""), " ")
                     .replace(Regex("""\s+"""), " ").trim()
                 if (namePart.isNotBlank()) {
                     marks += ParsedMark(namePart, code, "Exam", frac.groupValues[1].toDouble(), frac.groupValues[2].toDouble())
@@ -112,7 +112,7 @@ object CuimsParser {
                 }
             }
             // Attendance line: name [code] numbers... percent?
-            val nums = Regex("""\d+(?:\.\d+)?""").findAll(line.replace(code, " ")).map { it.value.toDouble() }.toList()
+            val nums = Regex("""\d+(?:\.\d+)?""").findAll(if (code.isEmpty()) line else line.replace(code, " ")).map { it.value.toDouble() }.toList()
             val pct = Regex("""(\d+(?:\.\d+)?)\s*%""").find(line)?.groupValues?.get(1)?.toDoubleOrNull()
             val ints = nums.filter { it == floor(it) && it < 1000 }.map { it.toInt() }
             if (ints.size >= 2) {
@@ -122,7 +122,7 @@ object CuimsParser {
                 else if (ints[0] <= ints[1]) { attended = ints[0]; total = ints[1] }
                 else { total = ints[0]; attended = ints[1] }
                 if (total > 0 && attended in 0..total) {
-                    var name = line.replace(code, " ")
+                    var name = (if (code.isEmpty()) line else line.replace(code, " "))
                         .replace(Regex("""\d+(?:\.\d+)?\s*%?"""), " ")
                         .replace(Regex("""[-–|•·]"""), " ").replace(Regex("""\s+"""), " ").trim()
                     // strip trailing header words
