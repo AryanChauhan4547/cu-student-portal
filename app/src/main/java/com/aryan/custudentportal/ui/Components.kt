@@ -14,6 +14,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
@@ -90,9 +91,7 @@ fun Enter(index: Int, content: @Composable () -> Unit) {
     LaunchedEffect(Unit) { delay(40L * index); shown = true }
     val alpha by animateFloatAsState(if (shown) 1f else 0f, tween(420), label = "fade")
     val offset by animateFloatAsState(if (shown) 0f else 18f, spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow), label = "rise")
-    Box(Modifier.offset(y = offset.dp).then(Modifier)) {
-        androidx.compose.runtime.CompositionLocalProvider(LocalContentAlpha provides alpha) { content() }
-    }
+    Box(Modifier.offset(y = offset.dp).graphicsLayer { this.alpha = alpha }) { content() }
 }
 
 @Composable

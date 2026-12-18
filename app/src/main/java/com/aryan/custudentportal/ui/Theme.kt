@@ -47,17 +47,17 @@ private val LightColors = lightColorScheme(
 )
 
 private val Type = Typography(
-    displaySmall = TextStyle(Inter, FontWeight.Bold, 32.sp, lineHeight = 38.sp, letterSpacing = (-0.5).sp),
-    headlineMedium = TextStyle(Inter, FontWeight.Bold, 26.sp, lineHeight = 32.sp, letterSpacing = (-0.4).sp),
-    headlineSmall = TextStyle(Inter, FontWeight.SemiBold, 21.sp, lineHeight = 27.sp),
-    titleLarge = TextStyle(Inter, FontWeight.SemiBold, 18.sp, lineHeight = 24.sp),
-    titleMedium = TextStyle(Inter, FontWeight.SemiBold, 16.sp, lineHeight = 22.sp),
-    bodyLarge = TextStyle(Inter, FontWeight.Normal, 16.sp, lineHeight = 24.sp),
-    bodyMedium = TextStyle(Inter, FontWeight.Normal, 14.sp, lineHeight = 21.sp),
-    bodySmall = TextStyle(Inter, FontWeight.Normal, 12.5.sp, lineHeight = 18.sp),
-    labelLarge = TextStyle(Inter, FontWeight.SemiBold, 14.sp),
-    labelMedium = TextStyle(Inter, FontWeight.Medium, 12.sp),
-    labelSmall = TextStyle(Inter, FontWeight.Medium, 11.sp)
+    displaySmall = TextStyle(fontFamily = Inter, fontWeight = FontWeight.Bold, fontSize = 32.sp, lineHeight = 38.sp, letterSpacing = (-0.5).sp),
+    headlineMedium = TextStyle(fontFamily = Inter, fontWeight = FontWeight.Bold, fontSize = 26.sp, lineHeight = 32.sp, letterSpacing = (-0.4).sp),
+    headlineSmall = TextStyle(fontFamily = Inter, fontWeight = FontWeight.SemiBold, fontSize = 21.sp, lineHeight = 27.sp),
+    titleLarge = TextStyle(fontFamily = Inter, fontWeight = FontWeight.SemiBold, fontSize = 18.sp, lineHeight = 24.sp),
+    titleMedium = TextStyle(fontFamily = Inter, fontWeight = FontWeight.SemiBold, fontSize = 16.sp, lineHeight = 22.sp),
+    bodyLarge = TextStyle(fontFamily = Inter, fontWeight = FontWeight.Normal, fontSize = 16.sp, lineHeight = 24.sp),
+    bodyMedium = TextStyle(fontFamily = Inter, fontWeight = FontWeight.Normal, fontSize = 14.sp, lineHeight = 21.sp),
+    bodySmall = TextStyle(fontFamily = Inter, fontWeight = FontWeight.Normal, fontSize = 12.5.sp, lineHeight = 18.sp),
+    labelLarge = TextStyle(fontFamily = Inter, fontWeight = FontWeight.SemiBold, fontSize = 14.sp),
+    labelMedium = TextStyle(fontFamily = Inter, fontWeight = FontWeight.Medium, fontSize = 12.sp),
+    labelSmall = TextStyle(fontFamily = Inter, fontWeight = FontWeight.Medium, fontSize = 11.sp)
 )
 
 @Composable
