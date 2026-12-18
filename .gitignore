@@ -10,3 +10,4 @@ keystore.properties
 personal-import.json
 aryan-*.json
 .DS_Store
+.kotlin/
