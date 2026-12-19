@@ -1,0 +1,180 @@
+name: CU Portal 1000-round verification only
+on:
+  push:
+    branches: ['test/cu-sync-1000-pass']
+concurrency:
+  group: cu-sync-1000-test-only
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  batch_1:
+    uses: ./.github/workflows/cu-sync-verify-batch.yml
+    with:
+      candidate-sha: 'd858c73e3a8a0bf2192f4475e6365ecaef337e82'
+      start: 1
+      stop: 50
+  batch_2:
+    needs: batch_1
+    uses: ./.github/workflows/cu-sync-verify-batch.yml
+    with:
+      candidate-sha: 'd858c73e3a8a0bf2192f4475e6365ecaef337e82'
+      start: 51
+      stop: 100
+  batch_3:
+    needs: batch_2
+    uses: ./.github/workflows/cu-sync-verify-batch.yml
+    with:
+      candidate-sha: 'd858c73e3a8a0bf2192f4475e6365ecaef337e82'
+      start: 101
+      stop: 150
+  batch_4:
+    needs: batch_3
+    uses: ./.github/workflows/cu-sync-verify-batch.yml
+    with:
+      candidate-sha: 'd858c73e3a8a0bf2192f4475e6365ecaef337e82'
+      start: 151
+      stop: 200
+  batch_5:
+    needs: batch_4
+    uses: ./.github/workflows/cu-sync-verify-batch.yml
+    with:
+      candidate-sha: 'd858c73e3a8a0bf2192f4475e6365ecaef337e82'
+      start: 201
+      stop: 250
+  batch_6:
+    needs: batch_5
+    uses: ./.github/workflows/cu-sync-verify-batch.yml
+    with:
+      candidate-sha: 'd858c73e3a8a0bf2192f4475e6365ecaef337e82'
+      start: 251
+      stop: 300
+  batch_7:
+    needs: batch_6
+    uses: ./.github/workflows/cu-sync-verify-batch.yml
+    with:
+      candidate-sha: 'd858c73e3a8a0bf2192f4475e6365ecaef337e82'
+      start: 301
+      stop: 350
+  batch_8:
+    needs: batch_7
+    uses: ./.github/workflows/cu-sync-verify-batch.yml
+    with:
+      candidate-sha: 'd858c73e3a8a0bf2192f4475e6365ecaef337e82'
+      start: 351
+      stop: 400
+  batch_9:
+    needs: batch_8
+    uses: ./.github/workflows/cu-sync-verify-batch.yml
+    with:
+      candidate-sha: 'd858c73e3a8a0bf2192f4475e6365ecaef337e82'
+      start: 401
+      stop: 450
+  batch_10:
+    needs: batch_9
+    uses: ./.github/workflows/cu-sync-verify-batch.yml
+    with:
+      candidate-sha: 'd858c73e3a8a0bf2192f4475e6365ecaef337e82'
+      start: 451
+      stop: 500
+  batch_11:
+    needs: batch_10
+    uses: ./.github/workflows/cu-sync-verify-batch.yml
+    with:
+      candidate-sha: 'd858c73e3a8a0bf2192f4475e6365ecaef337e82'
+      start: 501
+      stop: 550
+  batch_12:
+    needs: batch_11
+    uses: ./.github/workflows/cu-sync-verify-batch.yml
+    with:
+      candidate-sha: 'd858c73e3a8a0bf2192f4475e6365ecaef337e82'
+      start: 551
+      stop: 600
+  batch_13:
+    needs: batch_12
+    uses: ./.github/workflows/cu-sync-verify-batch.yml
+    with:
+      candidate-sha: 'd858c73e3a8a0bf2192f4475e6365ecaef337e82'
+      start: 601
+      stop: 650
+  batch_14:
+    needs: batch_13
+    uses: ./.github/workflows/cu-sync-verify-batch.yml
+    with:
+      candidate-sha: 'd858c73e3a8a0bf2192f4475e6365ecaef337e82'
+      start: 651
+      stop: 700
+  batch_15:
+    needs: batch_14
+    uses: ./.github/workflows/cu-sync-verify-batch.yml
+    with:
+      candidate-sha: 'd858c73e3a8a0bf2192f4475e6365ecaef337e82'
+      start: 701
+      stop: 750
+  batch_16:
+    needs: batch_15
+    uses: ./.github/workflows/cu-sync-verify-batch.yml
+    with:
+      candidate-sha: 'd858c73e3a8a0bf2192f4475e6365ecaef337e82'
+      start: 751
+      stop: 800
+  batch_17:
+    needs: batch_16
+    uses: ./.github/workflows/cu-sync-verify-batch.yml
+    with:
+      candidate-sha: 'd858c73e3a8a0bf2192f4475e6365ecaef337e82'
+      start: 801
+      stop: 850
+  batch_18:
+    needs: batch_17
+    uses: ./.github/workflows/cu-sync-verify-batch.yml
+    with:
+      candidate-sha: 'd858c73e3a8a0bf2192f4475e6365ecaef337e82'
+      start: 851
+      stop: 900
+  batch_19:
+    needs: batch_18
+    uses: ./.github/workflows/cu-sync-verify-batch.yml
+    with:
+      candidate-sha: 'd858c73e3a8a0bf2192f4475e6365ecaef337e82'
+      start: 901
+      stop: 950
+  batch_20:
+    needs: batch_19
+    uses: ./.github/workflows/cu-sync-verify-batch.yml
+    with:
+      candidate-sha: 'd858c73e3a8a0bf2192f4475e6365ecaef337e82'
+      start: 951
+      stop: 1000
+  aggregate:
+    needs: batch_20
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: cu-sync-verification-*
+          path: all-verification
+      - name: Verify complete ordered round receipts
+        env:
+          ACCEPTED_CANDIDATE: 'd858c73e3a8a0bf2192f4475e6365ecaef337e82'
+          ACCEPTED_INVENTORY: 'e58a4b20df1f742e1747f6827bac704604317945a3d48565ac37011468817130'
+        run: |
+          python3 - <<'PY'
+          import os, pathlib
+          entries = {}
+          logs = list(pathlib.Path("all-verification").glob("cu-sync-verification-*/rounds.tsv"))
+          if len(logs) != 20:
+              raise SystemExit("Required batch receipts missing; streak resets to zero")
+          for f in logs:
+              for line in f.read_text().splitlines():
+                  round_id, source, inventory, count = line.split("\t")
+                  n = int(round_id)
+                  if n in entries or source != os.environ["ACCEPTED_CANDIDATE"] or inventory != os.environ["ACCEPTED_INVENTORY"] or count != "105":
+                      raise SystemExit("Duplicate or unverified receipt; streak resets to zero")
+                  entries[n] = count
+          if set(entries) != set(range(1, 1001)):
+              raise SystemExit("Round coverage incomplete; streak resets to zero")
+          print("1,000 consecutive automated rounds verified; 105 tests per round, all passed. Live Android and release not included.")
+          PY
+          echo "1,000 automated rounds verified for the pinned source. No live CUIMS verification or release." >> "$GITHUB_STEP_SUMMARY"
