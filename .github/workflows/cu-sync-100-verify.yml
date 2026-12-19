@@ -1,0 +1,79 @@
+name: CU Portal 100-round verification only
+on:
+  push:
+    branches: ['test/cu-sync-100-pass']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  consecutive-checks:
+    if: github.repository == 'AryanChauhan4547/cu-student-portal' && github.ref == 'refs/heads/test/cu-sync-100-pass'
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: '53185fa4f87724747dbd19aa92453403fc0c4a49'
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Require 100 consecutive fresh automated test runs
+        shell: bash
+        run: |
+          set -euo pipefail
+          tools="$RUNNER_TEMP/cu-sdk-parts"
+          export ANDROID_HOME="$RUNNER_TEMP/cu-android-sdk"
+          export ANDROID_SDK_ROOT="$ANDROID_HOME"
+          mkdir -p "$tools/platform" "$tools/build" "$ANDROID_HOME/platforms/android-36" "$ANDROID_HOME/build-tools/36.0.0"
+          curl --fail --silent --show-error --location --retry 2 https://dl.google.com/android/repository/platform-36_r02.zip -o "$tools/platform.zip"
+          curl --fail --silent --show-error --location --retry 2 https://dl.google.com/android/repository/build-tools_r36_linux.zip -o "$tools/build.zip"
+          printf '%s  %s\n' 37607369a28c5b640b3a7998868d45898ebcb777565a0e85f9acf36f29631d2e "$tools/platform.zip" | sha256sum -c -
+          printf '%s  %s\n' 5d9ac77fb6ff43d9da518a337b4fcf8f9097113df531d99ccefe80ef7ce8250b "$tools/build.zip" | sha256sum -c -
+          unzip -q "$tools/platform.zip" -d "$tools/platform"
+          unzip -q "$tools/build.zip" -d "$tools/build"
+          platform_jar=$(find "$tools/platform" -name android.jar -print -quit)
+          build_apksigner=$(find "$tools/build" -name apksigner -print -quit)
+          test -n "$platform_jar" && test -n "$build_apksigner"
+          cp -a "$(dirname "$platform_jar")"/. "$ANDROID_HOME/platforms/android-36/"
+          cp -a "$(dirname "$build_apksigner")"/. "$ANDROID_HOME/build-tools/36.0.0/"
+          mkdir -p verification
+          test "$(git rev-parse HEAD)" = '53185fa4f87724747dbd19aa92453403fc0c4a49'
+          echo "Candidate commit: $(git rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
+          for attempt in $(seq 1 100); do
+            echo "Fresh run $attempt of 100"
+            rm -rf app/build/test-results/testDebugUnitTest
+            if ! bash ./gradlew --max-workers=4 --rerun-tasks testDebugUnitTest assembleDebug 2>&1 | tee "verification/run-$attempt.log"; then
+              echo "Run $attempt failed. Consecutive pass count reset to 0. Fix and restart." >> "$GITHUB_STEP_SUMMARY"
+              exit 1
+            fi
+            cp -a app/build/test-results/testDebugUnitTest "verification/run-$attempt-xml"
+            if ! python3 - "verification/run-$attempt-xml" <<'PY'
+          import pathlib
+          import sys
+          import xml.etree.ElementTree as ET
+          paths = list(pathlib.Path(sys.argv[1]).glob("TEST-*.xml"))
+          if not paths:
+              raise SystemExit("No JUnit reports")
+          cases = [case for p in paths for case in ET.parse(p).iter("testcase")]
+          if not cases or any(c.find(tag) is not None for c in cases for tag in ("failure", "error", "skipped")):
+              raise SystemExit("JUnit reports have zero cases or contain a failure, error, or skip")
+          print(f"{len(cases)} JUnit cases, no failures or skips")
+          PY
+            then
+              echo "Run $attempt lacked a clean result. Consecutive pass count reset to 0." >> "$GITHUB_STEP_SUMMARY"
+              exit 1
+            fi
+            "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --min-sdk-version 29 app/build/outputs/apk/debug/app-debug.apk
+            echo "Automated run $attempt/100 passed (not live CUIMS)." >> "$GITHUB_STEP_SUMMARY"
+          done
+          echo "One hundred automated passes. Live Android phone checks are separate. Nothing was published." >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cu-portal-100-round-logs
+          path: verification/
+          if-no-files-found: warn
