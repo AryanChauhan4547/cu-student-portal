@@ -1,6 +1,5 @@
 package com.aryan.custudentportal.ui
 
-import android.graphics.BitmapFactory
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -21,9 +20,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -32,6 +33,7 @@ import com.aryan.custudentportal.data.*
 import com.aryan.custudentportal.domain.Logic
 import kotlinx.coroutines.launch
 import java.time.LocalDate
+import kotlin.math.roundToInt
 
 @Composable
 fun TopBar(title: String, back: () -> Unit, action: @Composable () -> Unit = {}) {
@@ -192,15 +194,14 @@ fun countdown(date: String): String = try {
 fun IdCardScreen(vm: AppViewModel, back: () -> Unit) {
     val profile by vm.profile.collectAsState()
     var showUid by remember { mutableStateOf(false) }
+    val photo = rememberStudentPhoto(profile.photoPath)
     Column(Modifier.fillMaxSize().padding(20.dp).verticalScroll(rememberScrollState())) {
         TopBar("ID Card", back)
         PortalCard(Modifier.fillMaxWidth()) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(76.dp).clip(CircleShape).background(Palette.BrandRed), contentAlignment = Alignment.Center) {
-                    val bmp = remember(profile.photoPath) {
-                        if (profile.photoPath.isNotBlank()) BitmapFactory.decodeFile(profile.photoPath) else null }
-                    if (bmp != null) Image(bmp.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                    else Text(profile.name.take(1).uppercase().ifBlank { "S" }, color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Bold)
+                    if (photo != null) Image(photo, "Student photo", Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                    else Icon(Icons.Outlined.Person, "No student photo selected", tint = Color.White, modifier = Modifier.size(32.dp))
                 }
                 Spacer(Modifier.width(16.dp))
                 Column {
@@ -237,12 +238,13 @@ fun IdCardScreen(vm: AppViewModel, back: () -> Unit) {
 @Composable
 fun SubjectsScreen(vm: AppViewModel, back: () -> Unit, go: (String) -> Unit) {
     val summaries by vm.summaries.collectAsState()
-    val records by vm.records.collectAsState()
+    val records by vm.officialAttendanceRecords.collectAsState()
+    val recent = remember(records) { recentOfficialAttendanceBySubject(records) }
     var adding by remember { mutableStateOf(false) }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item { TopBar("Subjects", back) { IconButton(onClick = { adding = true }) { Icon(Icons.Filled.Add, "Add subject") } } }
         itemsIndexed(summaries, key = { _, s -> s.id }) { i, s ->
-            Enter(i) { SubjectCard(vm, s, records.filter { it.subjectId == s.id }.take(5).map { it.status }) { go("subject:${s.id}") } }
+            Enter(i) { SubjectCard(vm, s, officialHistory = recent[s.id].orEmpty()) { go("subject:${s.id}") } }
         }
         if (summaries.isEmpty()) item { EmptyState("Koi subject nahi", "Add karo ya CUIMS sync karo.", "Add subject") { adding = true } }
     }
@@ -288,62 +290,162 @@ fun SubjectDialog(vm: AppViewModel, existing: SubjectSummary?, onClose: () -> Un
 @Composable
 fun SubjectDetailScreen(vm: AppViewModel, subjectId: Long, back: () -> Unit) {
     val summaries by vm.summaries.collectAsState()
-    val records by vm.records.collectAsState()
+    val slots by vm.slots.collectAsState()
+    val modules by vm.modules.collectAsState()
+    val officialHistory by vm.officialAttendanceRecords.collectAsState()
     val profile by vm.profile.collectAsState()
-    val s = summaries.firstOrNull { it.id == subjectId }
-    var editing by remember { mutableStateOf(false) }
-    Column(Modifier.fillMaxSize().padding(20.dp).verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        TopBar(s?.name ?: "Subject", back) {
-            if (s != null) IconButton(onClick = { editing = true }) { Icon(Icons.Outlined.Edit, "Edit") }
+    val subject = summaries.firstOrNull { it.id == subjectId }
+    var attend by remember(subjectId) { mutableIntStateOf(0) }
+    var miss by remember(subjectId) { mutableIntStateOf(0) }
+
+    Column(Modifier.fillMaxSize().padding(16.dp).verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        TopBar(subject?.name ?: "Subject", back)
+        if (subject == null) {
+            EmptyState("Subject nahi mila", "Sync CUIMS to load your subjects.")
+            return@Column
         }
-        if (s == null) { EmptyState("Subject nahi mila", "Shayad delete ho gaya hai."); return@Column }
-        val target = Logic.targetFor(s.name, s.code, profile.basicTarget, s.targetOverride)
+        val timetable = remember(slots, subjectId) {
+            slots.filter { it.subjectId == subjectId && it.source in setOf("cuims-timetable", "cuims-autosync") }
+                .sortedWith(compareBy<Slot> { it.dayOfWeek }.thenBy { it.startMin })
+        }
+        val plan = remember(modules, subject.code, subject.name) { coursePlanForSubject(modules, subject) }
+        val history = remember(officialHistory, subjectId) {
+            officialHistory.filter { it.subjectId == subjectId }.take(10)
+        }
+        val target = Logic.targetFor(subject.name, subject.code, profile.basicTarget, subject.targetOverride)
+        val actual = subject.hasOfficialAttendance && subject.attended in 0..subject.total
+
         PortalCard(Modifier.fillMaxWidth()) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                PercentRing(s.percent, target, 96)
-                Spacer(Modifier.width(18.dp))
-                Column {
-                    Text("${s.attended}/${s.total} classes", style = MaterialTheme.typography.titleLarge)
-                    Text("Target $target%${if (target == 90) " (DCPD)" else ""}", style = MaterialTheme.typography.bodyMedium,
+            Text("Subject timetable", style = MaterialTheme.typography.titleMedium)
+            if (timetable.isEmpty()) Text("No timetable slots synced for this subject.",
+                Modifier.padding(top = 6.dp), style = MaterialTheme.typography.bodyMedium)
+            timetable.forEachIndexed { i, slot ->
+                if (i > 0) HorizontalDivider()
+                Column(Modifier.padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    val day = listOf("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+                        .getOrNull(slot.dayOfWeek - 1) ?: "Day unavailable"
+                    val time = if (slot.startMin in 0..1439 && slot.endMin in (slot.startMin + 1)..1440)
+                        " · ${Logic.fmtTime(slot.startMin)}–${Logic.fmtTime(slot.endMin)}" else ""
+                    Text("$day$time", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                    val teacher = listOf(slot.teacher, slot.teacherCode).filter { it.isNotBlank() }.joinToString(" ")
+                    val detail = listOf(slot.type, slot.room, teacher, slot.groupName).filter { it.isNotBlank() }.joinToString(" · ")
+                    if (detail.isNotBlank()) Text(detail, style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Spacer(Modifier.height(8.dp))
-                    val must = Logic.mustAttend(s.attended, s.total, target)
-                    if (must > 0) Pill("Attend next $must in a row", Palette.Red)
-                    else Pill("Safe to miss ${Logic.canMiss(s.attended, s.total, target)} classes", Palette.Green)
                 }
             }
         }
+        val minSplitWidth = if (LocalDensity.current.fontScale <= 1.15f) 326.dp else 460.dp
+        val prediction: @Composable (Modifier) -> Unit = { modifier ->
+            SubjectPredictionPanel(subject, actual, target, attend, miss, { attend = it }, { miss = it }, modifier)
+        }
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            if (maxWidth >= minSplitWidth) {
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top) {
+                    prediction(Modifier.weight(1f))
+                    SubjectCoursePlanPanel(plan, Modifier.weight(1f))
+                }
+            } else Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                prediction(Modifier.fillMaxWidth())
+                SubjectCoursePlanPanel(plan, Modifier.fillMaxWidth())
+            }
+        }
+
         PortalCard(Modifier.fillMaxWidth()) {
-            Text("Aaj ki attendance mark karo", style = MaterialTheme.typography.titleMedium)
-            Spacer(Modifier.height(12.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                val today = LocalDate.now().toString()
-                Button(onClick = { vm.mark(s.id, today, "P") },
-                    Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = Palette.Green)) { Text("Present") }
-                Button(onClick = { vm.mark(s.id, today, "A") },
-                    Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = Palette.Red)) { Text("Absent") }
-                OutlinedButton(onClick = { vm.mark(s.id, today, "C") },
-                    Modifier.weight(1f)) { Text("Cancelled") }
-            }
-        }
-        val mine = records.filter { it.subjectId == s.id }
-        if (mine.isNotEmpty()) PortalCard(Modifier.fillMaxWidth()) {
-            Text("Recent records", style = MaterialTheme.typography.titleMedium)
-            Spacer(Modifier.height(8.dp))
-            mine.take(10).forEach { r ->
-                Row(Modifier.padding(vertical = 4.dp)) {
-                    Text(r.date, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                    Pill(when (r.status) { "P" -> "Present"; "A" -> "Absent"; else -> "Cancelled" },
-                        when (r.status) { "P" -> Palette.Green; "A" -> Palette.Red; else -> Palette.Orange })
+            Text("Official CUIMS attendance", style = MaterialTheme.typography.titleMedium)
+            Text(if (actual) "${subject.attended}/${subject.total} classes · Read-only"
+                else "Verified attendance totals aren’t available yet.",
+                Modifier.padding(top = 5.dp), style = MaterialTheme.typography.bodyMedium)
+            HorizontalDivider(Modifier.padding(vertical = 10.dp))
+            Text("Recent dated records", style = MaterialTheme.typography.labelLarge)
+            if (history.isEmpty()) Text("No dated CUIMS records synced.", style = MaterialTheme.typography.bodySmall)
+            history.forEach { record ->
+                val tint = when (record.status) {
+                    "P" -> Palette.Green
+                    "A" -> Palette.Red
+                    "L" -> Color(0xFF4F8DD8)
+                    else -> Palette.Amber
+                }
+                Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(record.date, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                    Pill(officialAttendanceStatusLabel(record.status), tint)
                 }
             }
-        }
-        TextButton(onClick = { vm.deleteSubject(Subject(id = s.id, name = s.name, code = s.code)); back() }) {
-            Text("Delete subject", color = Palette.Red)
         }
     }
-    if (editing && s != null) SubjectDialog(vm, s) { editing = false }
+}
+
+@Composable
+private fun SubjectPredictionPanel(subject: SubjectSummary, actual: Boolean, target: Int, attend: Int, miss: Int,
+                                   onAttend: (Int) -> Unit, onMiss: (Int) -> Unit, modifier: Modifier) {
+    PortalCard(modifier) {
+        Text("Prediction", style = MaterialTheme.typography.titleMedium)
+        Spacer(Modifier.height(6.dp))
+        if (!actual || subject.total == 0) {
+            Text(if (actual) "No classes counted yet." else "Needs verified CUIMS attendance.",
+                style = MaterialTheme.typography.bodySmall)
+            return@PortalCard
+        }
+        Text("Target: $target%", style = MaterialTheme.typography.labelMedium)
+        val needed = Logic.mustAttend(subject.attended, subject.total, target)
+        val canMiss = Logic.canMiss(subject.attended, subject.total, target)
+        Spacer(Modifier.height(6.dp))
+        Pill(when {
+            needed > 0 && target >= 100 -> "100% is no longer reachable"
+            needed > 0 -> "Attend next $needed in a row"
+            else -> "Can miss $canMiss classes"
+        }, if (needed > 0) Palette.Red else Palette.Green)
+        Spacer(Modifier.height(10.dp))
+        Text("What if?", style = MaterialTheme.typography.labelLarge)
+        Text("Simulation only. Nothing is saved.", style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.height(6.dp))
+        Text("Attend next: $attend", style = MaterialTheme.typography.labelMedium)
+        Slider(attend.toFloat(), { onAttend(it.roundToInt()) },
+            modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Future classes to attend" },
+            valueRange = 0f..20f, steps = 19)
+        Text("Miss next: $miss", style = MaterialTheme.typography.labelMedium)
+        Slider(miss.toFloat(), { onMiss(it.roundToInt()) },
+            modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Future classes to miss" },
+            valueRange = 0f..20f, steps = 19)
+        val projected = Logic.percentAfter(subject.attended, subject.total, miss, attend)
+        Text("Projected: ${"%.1f".format(projected)}%", style = MaterialTheme.typography.labelLarge,
+            color = statusColor(projected, target))
+    }
+}
+
+private fun coursePlanForSubject(modules: List<ModuleItem>, subject: SubjectSummary): List<ModuleItem> {
+    fun pattern(value: String) = value.trim().takeIf { it.isNotEmpty() }?.let {
+        Regex("""(?<![\p{L}\p{N}_])${Regex.escape(it)}(?![\p{L}\p{N}_])""", RegexOption.IGNORE_CASE)
+    }
+    val code = pattern(subject.code)
+    val name = pattern(subject.name)
+    return modules.filter { row -> row.kind == "syllabus" && row.source == "cuims-course-plan" &&
+        listOf(row.title, row.body).any { value ->
+            code?.containsMatchIn(value) == true || name?.containsMatchIn(value) == true
+        }
+    }
+}
+
+@Composable
+private fun SubjectCoursePlanPanel(plan: List<ModuleItem>, modifier: Modifier) {
+    var expanded by remember(plan) { mutableStateOf(false) }
+    PortalCard(modifier) {
+        Text("Course Plan", style = MaterialTheme.typography.titleMedium)
+        Spacer(Modifier.height(6.dp))
+        if (plan.isEmpty()) Text("No course plan synced for this subject.", style = MaterialTheme.typography.bodySmall)
+        else {
+            (if (expanded) plan else plan.take(3)).forEachIndexed { index, item ->
+                if (index > 0) HorizontalDivider(Modifier.padding(vertical = 6.dp))
+                Text(item.title, style = MaterialTheme.typography.labelLarge)
+                if (item.body.isNotBlank() && item.body != item.title) Text(item.body,
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (plan.size > 3) TextButton(onClick = { expanded = !expanded }) {
+                Text(if (expanded) "Show less" else "Show all (${plan.size})")
+            }
+        }
+    }
 }
 
 @Composable

@@ -1,6 +1,5 @@
 package com.aryan.custudentportal.ui
 
-import android.graphics.BitmapFactory
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.*
@@ -29,7 +28,6 @@ import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.semantics.contentDescription
@@ -40,7 +38,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.aryan.custudentportal.data.*
 import com.aryan.custudentportal.domain.Logic
-import java.io.File
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
@@ -95,7 +92,8 @@ fun LoginScreen(vm: AppViewModel, onCuimsLogin: () -> Unit) {
 fun HomeScreen(vm: AppViewModel, go: (String) -> Unit) {
     val profile by vm.profile.collectAsState()
     val summaries by vm.summaries.collectAsState()
-    val records by vm.records.collectAsState()
+    val officialHistory by vm.officialAttendanceRecords.collectAsState()
+    val recentHistory = remember(officialHistory) { recentOfficialAttendanceBySubject(officialHistory) }
     val officialCgpa by vm.officialCgpa.collectAsState()
     val lastSync by vm.lastSync.collectAsState()
     var sort by remember { mutableStateOf("Name") }
@@ -107,28 +105,19 @@ fun HomeScreen(vm: AppViewModel, go: (String) -> Unit) {
         "Credits" -> summaries.sortedByDescending { it.credits }
         else -> summaries.sortedBy { it.name }
     }
-    val context = LocalContext.current
+    val photo = rememberStudentPhoto(profile.photoPath)
     val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        if (uri != null) {
-            val bytes = context.contentResolver.openInputStream(uri)?.readBytes()
-            if (bytes != null && bytes.size < 4_000_000) {
-                val f = File(context.filesDir, "profile_photo.jpg"); f.writeBytes(bytes)
-                vm.saveProfile(profile.copy(photoPath = f.absolutePath))
-            } else vm.toast("Photo bahut badi hai (max 4MB)")
-        }
+        if (uri != null) vm.chooseStudentPhoto(uri)
     }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         item {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(58.dp).clip(CircleShape).background(Palette.BrandRed)
                     .clickable { photoPicker.launch("image/*") }
-                    .semantics { contentDescription = "Profile photo, tap to change" }, contentAlignment = Alignment.Center) {
-                    val bmp = remember(profile.photoPath) {
-                        if (profile.photoPath.isNotBlank()) BitmapFactory.decodeFile(profile.photoPath) else null
-                    }
-                    if (bmp != null) Image(bmp.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                    else Text(profile.name.take(1).uppercase().ifBlank { "S" }, color = Color.White,
-                        fontSize = 24.sp, fontWeight = FontWeight.Bold)
+                    .semantics { contentDescription = if (photo == null) "Add your student photo" else "Your student photo, tap to change" },
+                    contentAlignment = Alignment.Center) {
+                    if (photo != null) Image(photo, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                    else Icon(Icons.Outlined.Person, null, tint = Color.White, modifier = Modifier.size(28.dp))
                 }
                 Spacer(Modifier.width(14.dp))
                 Column(Modifier.weight(1f)) {
@@ -233,7 +222,7 @@ fun HomeScreen(vm: AppViewModel, go: (String) -> Unit) {
         }
         itemsIndexed(sorted, key = { _, s -> s.id }) { i, s ->
             Enter(i + 1) {
-                SubjectCard(vm, s, records.filter { it.subjectId == s.id }.take(5).map { it.status },
+                SubjectCard(vm, s, officialHistory = recentHistory[s.id].orEmpty(),
                     approvedHomeColors = true) { go("subject:${s.id}") }
             }
         }
@@ -242,7 +231,7 @@ fun HomeScreen(vm: AppViewModel, go: (String) -> Unit) {
 
 @Composable
 fun SubjectCard(
-    vm: AppViewModel, s: SubjectSummary, lastFive: List<String>,
+    vm: AppViewModel, s: SubjectSummary, officialHistory: List<AttendanceRecord> = emptyList(),
     approvedHomeColors: Boolean = false, onClick: () -> Unit
 ) {
     val profile by vm.profile.collectAsState()
@@ -250,11 +239,11 @@ fun SubjectCard(
     val canMiss = Logic.canMiss(s.attended, s.total, target)
     val must = Logic.mustAttend(s.attended, s.total, target)
     val useHomePalette = approvedHomeColors && profile.darkTheme
-    val safeTint = if (useHomePalette) Color(0xFF52BB82) else Palette.Green
+    val safeTint = if (useHomePalette) Color(0xFF49A974) else Palette.Green
     val ringTint = if (useHomePalette) when (statusColor(s.percent, target)) {
         Palette.Green -> safeTint
-        Palette.Orange -> Color(0xFFD88C37)
-        else -> Palette.Red
+        Palette.Orange -> Color(0xFFC78031)
+        else -> Color(0xFFB54C44)
     } else null
     PortalCard(Modifier.fillMaxWidth(), onClick) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -267,20 +256,14 @@ fun SubjectCard(
                 if (s.total == 0) Pill("Attendance data nahi hai", Palette.Orange)
                 else if (must > 0) Pill("Attend next $must classes to reach $target%", Palette.Red)
                 else Pill("Safe to miss $canMiss classes", safeTint,
-                    containerColor = if (useHomePalette) Color(0xFF15332C) else safeTint.copy(alpha = 0.16f))
+                    containerColor = if (useHomePalette) Color(0xFF132D26) else safeTint.copy(alpha = 0.16f))
             }
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     PercentRing(s.percent, target, arcColor = ringTint,
                         trackColor = if (useHomePalette) Color(0xFF212121) else null)
                     Spacer(Modifier.width(8.dp))
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        val dots = (lastFive + List(5) { "" }).take(5)
-                        dots.forEach { st ->
-                            Box(Modifier.size(8.dp).clip(RoundedCornerShape(2.dp)).background(
-                                when (st) { "P" -> Palette.Green; "A" -> Palette.Red; else -> MaterialTheme.colorScheme.surfaceVariant }))
-                        }
-                    }
+                    OfficialAttendanceDots(officialHistory)
                 }
                 Spacer(Modifier.height(4.dp))
                 Text("${s.attended}/${s.total}", style = MaterialTheme.typography.labelMedium,

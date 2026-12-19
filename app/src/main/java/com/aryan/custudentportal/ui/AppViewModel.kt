@@ -41,6 +41,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val summaries = repo.summaries.state(emptyList())
     val slots = repo.slots.state(emptyList())
     val records = repo.records.state(emptyList())
+    val officialAttendanceRecords = repo.officialAttendanceRecords.state(emptyList())
     val assessments = repo.assessments.state(emptyList())
     val marksSummaries = repo.marksSummaries.state(emptyList())
     val results = repo.results.state(emptyList())
@@ -60,6 +61,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun saveProfile(p: Profile) = viewModelScope.launch { prefs.save(p) }
+
+    fun chooseStudentPhoto(uri: android.net.Uri) = viewModelScope.launch {
+        val path = ProfilePhotoFiles.save(appContext, uri)
+        if (path == null) {
+            toast("Photo could not be opened. Choose a different image.")
+        } else {
+            val previous = profile.value.photoPath
+            prefs.savePhotoPath(path)
+            if (previous != path) ProfilePhotoFiles.removeOwnedCopy(appContext, previous)
+        }
+    }
 
 
     fun clearAll() = viewModelScope.launch {
@@ -192,6 +204,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 if (f.name != "datastore") f.deleteRecursively()
             }
             appContext.cacheDir.deleteRecursively()
+            ProfilePhotoFiles.removeAllOwnedCopies(appContext)
         }
     }
 

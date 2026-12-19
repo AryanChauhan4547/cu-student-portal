@@ -137,7 +137,7 @@ class SyncParserTest {
     }
 
     @Test fun autoSyncSequenceAndMerge() {
-        assertEquals(listOf("Profile", "Attendance", "Timetable", "Marks", "Syllabus", "Result",
+        assertEquals(listOf("Profile", "Attendance", "Attendance History", "Timetable", "Marks", "Syllabus", "Result",
                 "Date Sheet", "Notices", "Messages", "Fees", "Leaves", "Hostel & Mess"),
             AutoSync.steps.map { it.label })
         val merged = AutoSync.merge(
@@ -151,8 +151,8 @@ class SyncParserTest {
         assertEquals(1, merged.attendance.size)
         assertEquals("Test Student", merged.profile?.name)
         assertTrue(merged.warnings.any { it.contains("skip") })
-        assertEquals(1, AutoSync.sectionCount(AutoSync.steps[1], merged))
-        assertEquals(0, AutoSync.sectionCount(AutoSync.steps[3], merged))
+        assertEquals(1, AutoSync.sectionCount(AutoSync.steps.first { it.label == "Attendance" }, merged))
+        assertEquals(0, AutoSync.sectionCount(AutoSync.steps.first { it.label == "Marks" }, merged))
     }
 
     @Test fun dateSheetRowsParseWithCountdownDate() {
@@ -218,5 +218,10 @@ class SyncParserTest {
         assertNull(CuimsParser.parse("Overall CGPA: 9.8").reportedCgpa)
         assertNull(CuimsParser.parseExtractorJson("""{"page_title":"Result","url":"https://students.cuchd.in.invalid/result","text":"Overall CGPA: 9.9"}""").reportedCgpa)
         assertNull(CuimsParser.parseExtractorJson("""{"page_title":"Result","url":"https://students.cuchd.in/result","text":"CGPA: 10.75"}""").reportedCgpa)
+    }
+    @Test fun associatesCoursePlanRowsWithExplicitCourseCode() {
+        val json = """{"page_title":"Course Plan 26CAP-602","url":"https://students.cuchd.in/course-plan","text":"Unit 1: Data modeling"}"""
+        val row = CuimsParser.parseExtractorJson(json).moduleItems.single { it.kind == "syllabus" }
+        assertTrue(row.title.startsWith("26CAP-602 · "))
     }
 }

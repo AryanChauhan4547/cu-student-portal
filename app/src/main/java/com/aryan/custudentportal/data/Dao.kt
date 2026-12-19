@@ -46,6 +46,18 @@ interface PortalDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun upsertRecord(r: AttendanceRecord): Long
 
+    @Query("SELECT * FROM cuims_attendance_history ORDER BY date DESC, sessionKey DESC")
+    fun officialAttendanceHistory(): Flow<List<OfficialAttendanceEvent>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun saveOfficialAttendanceHistory(events: List<OfficialAttendanceEvent>)
+
+    @Query("SELECT * FROM subjects WHERE code = :code COLLATE NOCASE AND code != '' LIMIT 2")
+    suspend fun attendanceSubjectCandidatesByCode(code: String): List<Subject>
+
+    @Query("SELECT * FROM subjects WHERE name = :name COLLATE NOCASE LIMIT 2")
+    suspend fun attendanceSubjectCandidatesByName(name: String): List<Subject>
+
     @Query("SELECT * FROM assessments ORDER BY date DESC, name")
     fun assessments(): Flow<List<Assessment>>
 

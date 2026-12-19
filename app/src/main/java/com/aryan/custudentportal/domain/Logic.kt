@@ -1,26 +1,22 @@
 package com.aryan.custudentportal.domain
 
-import kotlin.math.ceil
 import kotlin.math.floor
-import kotlin.math.max
 
 object Logic {
     /** Classes that can still be missed while staying at/above target%. */
     fun canMiss(attended: Int, total: Int, target: Int): Int {
-        if (total == 0) return 0
-        val t = target / 100.0
-        if (t >= 1.0) return 0
-        val x = floor(attended / t - total).toInt()
-        return max(0, x)
+        if (total <= 0 || target !in 1..99) return 0
+        return ((100L * attended / target) - total).coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
     }
 
     /** Consecutive classes that must be attended to reach target%. */
     fun mustAttend(attended: Int, total: Int, target: Int): Int {
-        if (total == 0) return 0
-        val t = target / 100.0
-        if (attended.toDouble() / total >= t) return 0
-        if (t >= 1.0) return Int.MAX_VALUE / 2
-        return max(0, ceil((t * total - attended) / (1 - t)).toInt())
+        if (total <= 0) return 0
+        val deficit = target.toLong() * total - 100L * attended
+        if (deficit <= 0) return 0
+        if (target >= 100) return Int.MAX_VALUE / 2
+        val gain = 100 - target
+        return ((deficit + gain - 1) / gain).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
     }
 
     fun percentAfter(attended: Int, total: Int, missNext: Int, attendNext: Int): Double {
@@ -99,10 +95,12 @@ data class ParseResult(
     val filteredCount: Int = 0,
     /** dashboard | attendance | timetable | marks | unknown */
     val pageType: String = "unknown",
-    val reportedCgpa: Double? = null
+    val reportedCgpa: Double? = null,
+    val attendanceHistory: List<ParsedAttendanceEvent> = emptyList()
 ) {
     val isEmpty get() = attendance.isEmpty() && slots.isEmpty() && marks.isEmpty() &&
-        results.isEmpty() && moduleItems.isEmpty() && (profile == null || profile.isEmpty) && reportedCgpa == null
+        results.isEmpty() && moduleItems.isEmpty() && (profile == null || profile.isEmpty) && reportedCgpa == null &&
+        attendanceHistory.isEmpty()
 }
 
 /** Auto Sync sequence: Profile -> Attendance -> Timetable -> Marks -> Result. */
@@ -111,6 +109,8 @@ object AutoSync {
     val steps = listOf(
         Step("Profile", emptyList(), navigate = false),
         Step("Attendance", listOf("attendance"), navigate = true),
+        Step("Attendance History", listOf("attendance history", "attendance details", "attendance detail",
+            "daily attendance", "lecture-wise attendance", "class-wise attendance", "detailed attendance"), navigate = true),
         Step("Timetable", listOf("timetable", "time table"), navigate = true),
         Step("Marks", listOf("marks"), navigate = true),
         Step("Syllabus", listOf("syllabus", "course content", "course plan"), navigate = true),
@@ -145,13 +145,17 @@ object AutoSync {
             warnings = (notes + parts.flatMap { it.warnings }).distinct(),
             tablesFound = parts.sumOf { it.tablesFound }, rowsFound = parts.sumOf { it.rowsFound },
             filteredCount = parts.sumOf { it.filteredCount }, pageType = "autosync",
-            reportedCgpa = parts.mapNotNull { it.reportedCgpa }.lastOrNull()
+            reportedCgpa = parts.mapNotNull { it.reportedCgpa }.lastOrNull(),
+            attendanceHistory = parts.flatMap { it.attendanceHistory }.groupBy {
+                Triple(it.subjectCode.ifBlank { it.subjectName }.lowercase(), it.date, it.sessionKey)
+            }.values.mapNotNull { it.distinctBy { event -> event.status }.singleOrNull() }
         )
     }
 
     fun sectionCount(step: Step, r: ParseResult): Int = when (step.label) {
         "Profile" -> if (r.profile != null && !r.profile.isEmpty) 1 else 0
         "Attendance" -> r.attendance.count { it.exactCounts }
+        "Attendance History" -> r.attendanceHistory.size
         "Timetable" -> r.slots.size
         "Marks" -> r.marks.size
         "Result" -> r.results.size + if (r.reportedCgpa != null) 1 else 0
@@ -575,8 +579,18 @@ object CuimsParser {
             val sb = StringBuilder()
             var rowsFound = 0
             val tables = obj.optJSONArray("tables")
+            val locationLabel = (obj.optString("page_title") + " " + obj.optString("url")).lowercase()
+            val historyPage = listOf("history", "detail", "daily", "lecture-wise", "class-wise").any { it in locationLabel } &&
+                "attendance" in locationLabel
+            var hasHistoryTable = false
             if (tables != null) for (i in 0 until tables.length()) {
                 val rows = tables.optJSONArray(i) ?: continue
+                if (AttendanceHistoryParser.identifies(rows)) {
+                    hasHistoryTable = true
+                    rowsFound += rows.length()
+                    continue
+                }
+                if (historyPage) continue
                 for (j in 0 until rows.length()) {
                     val cells = rows.optJSONArray(j) ?: continue
                     rowsFound++
@@ -585,11 +599,15 @@ object CuimsParser {
                 }
             }
             val blocks = obj.optJSONArray("blocks")
-            if (blocks != null) for (i in 0 until blocks.length()) {
+            if (blocks != null && !historyPage && !hasHistoryTable) for (i in 0 until blocks.length()) {
                 sb.append(blocks.optString(i)).append('\n'); rowsFound++
             }
             val structured = parse(sb.toString())
-            val fromText = parse(obj.optString("text"))
+            val bodyText = obj.optString("text")
+            val fromText = if (historyPage || hasHistoryTable) {
+                // Date fractions such as 7/8/2026 are not attendance totals.
+                ParseResult(profile = parseProfile(bodyText).takeIf { !it.isEmpty })
+            } else parse(bodyText)
             val att = (fromText.attendance + structured.attendance).preferExactCounts()
             val slots = (structured.slots + fromText.slots)
                 .distinctBy { "${it.day}-${it.startMin}-${it.subject.lowercase()}" }
@@ -602,7 +620,7 @@ object CuimsParser {
             val moduleKind = when {
                 pageHay.contains("date sheet") || pageHay.contains("datesheet") ||
                     pageHay.contains("exam schedule") || pageHay.contains("admit") -> "datesheet"
-                pageHay.contains("syllabus") || pageHay.contains("course content") -> "syllabus"
+                pageHay.contains("syllabus") || pageHay.contains("course content") || pageHay.contains("course plan") -> "syllabus"
                 pageHay.contains("notice") || pageHay.contains("announcement") -> "notices"
                 pageHay.contains("message") || pageHay.contains("inbox") -> "messages"
                 pageHay.contains("fee") || pageHay.contains("payment") -> "fees"
@@ -610,8 +628,16 @@ object CuimsParser {
                 pageHay.contains("hostel") || pageHay.contains("mess") -> "hostel"
                 else -> ""
             }
-            val pageMods = if (moduleKind.isNotBlank() && moduleKind != "datesheet")
-                parseModulePage(moduleKind, obj.optString("text")) else emptyList()
+            val coursePlanCode = if (moduleKind == "syllabus" && CuimsOrigin.host(obj.optString("url")) != null) {
+                codeRe.findAll((obj.optString("page_title") + " " + headings.joinToString(" ")).uppercase())
+                    .map { it.value.replace(" ", "") }.distinct().toList().singleOrNull()
+            } else null
+            val pageMods = if (moduleKind.isNotBlank() && moduleKind != "datesheet") {
+                parseModulePage(moduleKind, obj.optString("text")).map { row ->
+                    if (coursePlanCode == null || row.title.contains(coursePlanCode, ignoreCase = true)) row
+                    else row.copy(title = "$coursePlanCode · ${row.title}")
+                }
+            } else emptyList()
             val allMods = (structured.moduleItems + fromText.moduleItems + pageMods)
                 .distinctBy { "${it.kind}-${it.title.lowercase()}-${it.date}" }
             val resRows = (structured.results + fromText.results)
@@ -635,7 +661,10 @@ object CuimsParser {
                     obj.optString("page_title"), obj.optString("url"), headings,
                     obj.optString("text"), att.isNotEmpty(), slots.isNotEmpty(), marks.isNotEmpty() || resRows.isNotEmpty()
                 ),
-                reportedCgpa = recentCgpa
+                reportedCgpa = recentCgpa,
+                attendanceHistory = if (CuimsOrigin.host(obj.optString("url")) != null) {
+                    AttendanceHistoryParser.parse(tables)
+                } else emptyList()
             )
         } catch (e: Exception) {
             ParseResult(warnings = listOf("Data parse nahi hua: ${e.message}"))

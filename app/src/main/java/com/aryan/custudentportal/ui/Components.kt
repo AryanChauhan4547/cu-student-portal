@@ -27,7 +27,12 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.aryan.custudentportal.data.AttendanceRecord
 import kotlinx.coroutines.delay
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import java.time.format.DateTimeParseException
+import java.time.format.FormatStyle
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -86,6 +91,65 @@ fun PercentRing(
                 strokeWidth = 2.5.dp.toPx(), cap = StrokeCap.Round)
         }
         Text("${percent.toInt()}", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+    }
+}
+
+private const val ATTENDANCE_HISTORY_SLOTS = 5
+private val attendanceHistoryDate = DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM)
+
+private fun officialRecordDate(value: String): LocalDate? = try {
+    LocalDate.parse(value)
+} catch (_: DateTimeParseException) {
+    null
+}
+
+/** Use only the separately loaded CUIMS dated attendance record flow here. */
+internal fun recentOfficialAttendanceBySubject(officialHistory: List<AttendanceRecord>): Map<Long, List<AttendanceRecord>> =
+    officialHistory.mapNotNull { record -> officialRecordDate(record.date)?.let { it to record } }
+        .groupBy { it.second.subjectId }
+        .mapValues { (_, dates) ->
+            // Stable sorting keeps the portal session order for equal dates.
+            dates.sortedByDescending { it.first }
+                .take(ATTENDANCE_HISTORY_SLOTS)
+                .map { it.second }
+        }
+
+internal fun officialAttendanceStatusLabel(status: String): String = when (status) {
+    "P" -> "Present"
+    "A" -> "Absent"
+    "L" -> "Authorized leave"
+    "C" -> "Cancelled"
+    "Q" -> "Pending"
+    else -> "Status unavailable"
+}
+
+@Composable
+internal fun OfficialAttendanceDots(recentHistory: List<AttendanceRecord>) {
+    val recent = recentHistory.take(ATTENDANCE_HISTORY_SLOTS)
+    val placeholderColor = if (MaterialTheme.colorScheme.background == Palette.Ink)
+        Color(0xFF3B3B3B) else Color(0xFFB8B8B8)
+    val description = if (recent.isEmpty()) "No dated CUIMS attendance available"
+    else buildString {
+        append("Recent CUIMS attendance, newest first. ")
+        append(recent.joinToString("; ") { record ->
+            val date = officialRecordDate(record.date)?.format(attendanceHistoryDate) ?: record.date
+            "$date: ${officialAttendanceStatusLabel(record.status)}"
+        })
+        val missing = ATTENDANCE_HISTORY_SLOTS - recent.size
+        if (missing == 1) append(". One slot has no record")
+        else if (missing > 1) append(". $missing slots have no records")
+    }
+    Column(Modifier.semantics { contentDescription = description }, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        repeat(ATTENDANCE_HISTORY_SLOTS) { index ->
+            val color = when (recent.getOrNull(index)?.status) {
+                "P" -> Palette.Green
+                "A" -> Palette.Red
+                "L" -> Color(0xFF4F8DD8)
+                "C", "Q" -> Palette.Amber
+                else -> placeholderColor
+            }
+            Box(Modifier.size(8.dp).clip(RoundedCornerShape(2.dp)).background(color))
+        }
     }
 }
 

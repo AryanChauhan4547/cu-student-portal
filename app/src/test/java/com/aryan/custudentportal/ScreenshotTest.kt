@@ -77,7 +77,13 @@ class ScreenshotTest {
                 Triple(3, 3, 540), Triple(4, 4, 720), Triple(5, 5, 840), Triple(0, 5, 600))
             for ((idx, day, start) in slotData) dao.upsertSlot(Slot(subjectId = ids[idx], dayOfWeek = day,
                 startMin = start, endMin = start + 50, room = "Block-A-10$idx", teacher = "Sample Faculty",
-                teacherCode = "E100$idx", groupName = "GP-A", type = if (idx == 2) "Practical" else "Lecture", source = "sample"))
+                teacherCode = "E100$idx", groupName = "GP-A", type = if (idx == 2) "Practical" else "Lecture", source = "cuims-timetable"))
+            val today = java.time.LocalDate.now()
+            dao.saveOfficialAttendanceHistory(listOf("P", "A", "L", "C", "Q").mapIndexed { i, status ->
+                OfficialAttendanceEvent(ids[3], today.minusDays(i.toLong()).toString(), "time:10:00", status)
+            })
+            dao.upsertModuleItem(ModuleItem(kind = "syllabus", title = "CSE-201 · Unit 1: Arrays",
+                body = "Arrays and operations", source = "cuims-course-plan"))
             ids.forEachIndexed { i, id ->
                 dao.upsertAssessment(Assessment(subjectId = id, name = "MST-1", marks = 14.0 + i, maxMarks = 20.0, date = "2026-09-10", source = "sample"))
                 dao.upsertAssessment(Assessment(subjectId = id, name = "Quiz 1", marks = 7.0 + (i % 3), maxMarks = 10.0, date = "2026-09-20", source = "sample"))
@@ -93,6 +99,13 @@ class ScreenshotTest {
     @Test fun home() {
         val v = vm(); seedFixture(v)
         shot("home") { HomeScreen(v) {} }
+    }
+
+    @Test fun subject() {
+        val v = vm(); seedFixture(v)
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val id = runBlocking { PortalDb.get(app).dao().subjectByCode("CSE-201")!!.id }
+        shot("subject") { SubjectDetailScreen(v, id) {} }
     }
 
     @Test fun timetable() {

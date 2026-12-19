@@ -78,13 +78,15 @@ private fun WebView.evaluatePortalJavascript(
 
 private fun navClickJs(keyword: String): String = navClickJs(listOf(keyword))
 
-private fun navClickJs(keywords: List<String>): String =
-    "(function(){var ks=" + org.json.JSONArray(keywords).toString() + ";" +
-    "var els=document.querySelectorAll('a,button,li,div,span');" +
+private fun navClickJs(keywords: List<String>, exactOnly: Boolean = false): String {
+    val selector = if (exactOnly) "a,button,[role=link],[role=button]" else "a,button,li,div,span"
+    return "(function(){var ks=" + org.json.JSONArray(keywords).toString() + ";" +
+    "var els=document.querySelectorAll('$selector');" +
     "for(var j=0;j<ks.length;j++){var k=ks[j];" +
     "for(var i=0;i<els.length;i++){var e=els[i];var t=(e.innerText||e.textContent||'').trim().toLowerCase();" +
-    "if(t===k||(t.length<40&&t.indexOf(k)>=0)){e.click();return 'clicked';}}}" +
+    "if(t===k||(!${exactOnly}&&t.length<40&&t.indexOf(k)>=0)){e.click();return 'clicked';}}}" +
     "return 'notfound';})()"
+}
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
@@ -189,10 +191,10 @@ fun CuimsSyncScreen(vm: AppViewModel, back: () -> Unit, autoStart: Boolean = fal
         return withContext(Dispatchers.Default) { CuimsParser.parseExtractorJson(json) }
     }
 
-    suspend fun clickNav(keywords: List<String>): Boolean {
+    suspend fun clickNav(keywords: List<String>, exactOnly: Boolean = false): Boolean {
         val wv = webView ?: return false
         val latch = kotlinx.coroutines.CompletableDeferred<Boolean>()
-        wv.evaluatePortalJavascript(navClickJs(keywords), allowNavigation = true) { r ->
+        wv.evaluatePortalJavascript(navClickJs(keywords, exactOnly), allowNavigation = true) { r ->
             latch.complete(r != null && r.contains("clicked"))
         }
         return kotlinx.coroutines.withTimeoutOrNull(4000) { latch.await() } ?: false
@@ -260,10 +262,15 @@ fun CuimsSyncScreen(vm: AppViewModel, back: () -> Unit, autoStart: Boolean = fal
                 for (step in AutoSync.steps) {
                     autoStep = AutoSync.progressText(step)
                     if (step.navigate) {
-                        val clicked = clickNav(step.keywords)
+                        val history = step.label == "Attendance History"
+                        val clicked = clickNav(step.keywords, exactOnly = history)
                         if (!clicked) {
-                            notes += "${step.label}: portal menu me link nahi mila, skip kiya"
-                            autoUnavailable += step.label
+                            if (history && parts.any { it.attendanceHistory.isNotEmpty() }) {
+                                autoDone += step.label
+                            } else {
+                                notes += "${step.label}: portal menu me link nahi mila, skip kiya"
+                                autoUnavailable += step.label
+                            }
                             continue
                         }
                     }
@@ -674,6 +681,10 @@ fun CuimsSyncScreen(vm: AppViewModel, back: () -> Unit, autoStart: Boolean = fal
                         Text("${r.filteredCount} bakwas rows filter hue (survey/documents/notice) — import nahi honge.",
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     r.warnings.forEach { Text(it, style = MaterialTheme.typography.bodySmall, color = Palette.Orange) }
+                    if (r.attendanceHistory.isNotEmpty()) {
+                        Text("CUIMS attendance history: ${r.attendanceHistory.size} dated entries",
+                            style = MaterialTheme.typography.bodySmall)
+                    }
                     r.attendance.take(20).forEach { a ->
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {

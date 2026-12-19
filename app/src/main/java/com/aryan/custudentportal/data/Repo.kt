@@ -57,6 +57,9 @@ class Prefs(private val context: Context) {
         it[booleanPreferencesKey("cgpaHidden")] = p.cgpaHidden
         it[booleanPreferencesKey("loggedIn")] = p.loggedIn
     }
+    suspend fun savePhotoPath(path: String) = context.ds.edit {
+        it[stringPreferencesKey("photo")] = path
+    }
     suspend fun clear() = context.ds.edit { it.clear() }
 }
 
@@ -66,6 +69,10 @@ class Repo(private val db: PortalDb) {
     val subjects = dao.subjects()
     val slots = dao.slots()
     val records = dao.records()
+    val officialAttendanceRecords = dao.officialAttendanceHistory().map { events ->
+        events.map { e -> AttendanceRecord(subjectId = e.subjectId, date = e.date,
+            status = e.status, source = "cuims-history", updatedAt = 0L) }
+    }
     val assessments = dao.assessments()
     val marksSummaries = dao.marksSummaries()
     val results = dao.results()
@@ -127,10 +134,31 @@ class Repo(private val db: PortalDb) {
                     }
                     count++
                 }
+                if (origin.verifiedPortal && r.attendanceHistory.isNotEmpty()) {
+                    val dated = mutableListOf<OfficialAttendanceEvent>()
+                    for (event in r.attendanceHistory) {
+                        val subject = if (event.subjectCode.isNotBlank()) {
+                            dao.attendanceSubjectCandidatesByCode(event.subjectCode).singleOrNull()
+                        } else {
+                            dao.attendanceSubjectCandidatesByName(event.subjectName).singleOrNull()
+                        } ?: continue
+                        if (event.status !in setOf("P", "A", "L", "C", "Q") ||
+                            runCatching { java.time.LocalDate.parse(event.date) }.getOrNull()?.toString() != event.date
+                        ) continue
+                        dated += OfficialAttendanceEvent(subject.id, event.date, event.sessionKey, event.status)
+                    }
+                    val confirmed = dated.groupBy { Triple(it.subjectId, it.date, it.sessionKey) }
+                        .values.mapNotNull { it.distinctBy { event -> event.status }.singleOrNull() }
+                    if (confirmed.isNotEmpty()) {
+                        dao.saveOfficialAttendanceHistory(confirmed)
+                        count += confirmed.size
+                    }
+                }
                 for (s in r.slots) {
                     val sid = subjectIdFor(s.subject, "", source) ?: continue
                     dao.upsertSlot(Slot(subjectId = sid, dayOfWeek = s.day, startMin = s.startMin, endMin = s.endMin,
-                        room = s.room, teacher = s.teacher, groupName = s.group, type = s.type, source = source))
+                        room = s.room, teacher = s.teacher, groupName = s.group, type = s.type,
+                        source = if (origin.verifiedPortal) "cuims-timetable" else source))
                     count++
                 }
                 for (m in r.marks) {
@@ -150,9 +178,11 @@ class Repo(private val db: PortalDb) {
                 }
                 for (mi in r.moduleItems) {
                     val existing = dao.moduleByKindTitleDate(mi.kind, mi.title, mi.date)
+                    if (existing?.source == "cuims-course-plan" && !origin.verifiedPortal) continue
+                    val moduleSource = if (origin.verifiedPortal && mi.kind == "syllabus") "cuims-course-plan" else source
                     dao.upsertModuleItem(ModuleItem(
                         id = existing?.id ?: 0, kind = mi.kind, title = mi.title, body = mi.body,
-                        date = mi.date, amount = mi.amount, source = source))
+                        date = mi.date, amount = mi.amount, source = moduleSource))
                     count++
                 }
                 dao.insertSyncLog(SyncLog(source = source, detail = "Imported $count records", count = count))
@@ -236,6 +266,9 @@ class Repo(private val db: PortalDb) {
                     credits = o.optInt("credits", 3), source = "import")); count++ }
             val mods = root.optJSONArray("modules") ?: JSONArray()
             for (i in 0 until mods.length()) { val o = mods.getJSONObject(i)
+                val kind = o.optString("kind", "notices")
+                val existing = dao.moduleByKindTitleDate(kind, o.optString("title"), o.optString("date"))
+                if (existing?.source == "cuims-course-plan") continue
                 dao.upsertModuleItem(ModuleItem(kind = o.optString("kind", "notices"), title = o.optString("title"),
                     body = o.optString("body"), date = o.optString("date"), amount = o.optDouble("amount"),
                     paid = o.optDouble("paid"), status = o.optString("status"), source = "import")); count++ }

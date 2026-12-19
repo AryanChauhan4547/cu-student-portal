@@ -51,6 +51,19 @@ data class AttendanceRecord(
     val updatedAt: Long = System.currentTimeMillis()
 )
 
+/** Dated events shown by CUIMS, kept separate from historical local records. */
+@Entity(
+    tableName = "cuims_attendance_history",
+    primaryKeys = ["subjectId", "date", "sessionKey"],
+    foreignKeys = [ForeignKey(Subject::class, ["id"], ["subjectId"], onDelete = ForeignKey.CASCADE)]
+)
+data class OfficialAttendanceEvent(
+    val subjectId: Long,
+    val date: String,
+    val sessionKey: String,
+    val status: String
+)
+
 @Entity(
     tableName = "assessments",
     foreignKeys = [ForeignKey(Subject::class, ["id"], ["subjectId"], onDelete = ForeignKey.CASCADE)],

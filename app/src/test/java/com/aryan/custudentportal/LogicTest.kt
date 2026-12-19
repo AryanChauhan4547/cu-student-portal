@@ -46,4 +46,9 @@ class LogicTest {
         val r = CuimsParser.parseExtractorJson(json)
         assertEquals(1, r.attendance.size); assertEquals(32, r.attendance[0].attended)
     }
+    @Test fun exactPredictionAtNinetyPercentDoesNotAddAnExtraClass() {
+        assertEquals(10, Logic.mustAttend(8, 10, 90))
+        assertEquals(90.0, Logic.percentAfter(8, 10, 0, 10), 0.0001)
+        assertEquals(2, Logic.canMiss(27, 34, 75))
+    }
 }
