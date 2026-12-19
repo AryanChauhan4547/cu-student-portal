@@ -94,6 +94,10 @@ class Prefs(private val context: Context) {
         it[booleanPreferencesKey("cgpaHidden")] = p.cgpaHidden
         it[booleanPreferencesKey("loggedIn")] = p.loggedIn
     }
+    /** A previously verified dashboard displayed in the local app, not account identity or session proof. */
+    suspend fun rememberLocalDashboard() = context.ds.edit { values ->
+        values[booleanPreferencesKey("loggedIn")] = true
+    }
     suspend fun saveUid(uid: String) = context.ds.edit {
         it[stringPreferencesKey("uid")] = uid
     }

@@ -64,6 +64,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun saveProfile(p: Profile) = viewModelScope.launch { prefs.save(p) }
+    fun rememberLocalDashboard() = viewModelScope.launch { prefs.rememberLocalDashboard() }
 
     fun openCuimsWithUid(uid: String, onReady: () -> Unit) = viewModelScope.launch {
         val normalized = uid.trim()

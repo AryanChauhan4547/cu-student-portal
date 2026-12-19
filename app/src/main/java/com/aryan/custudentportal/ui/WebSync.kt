@@ -592,8 +592,7 @@ fun CuimsSyncScreen(vm: AppViewModel, back: () -> Unit, autoStart: Boolean = fal
             CookieManager.getInstance().flush()
             CuimsOrigin.host(sig.url)?.let { if (it != preferredHost) vm.savePreferredCuimsHost(it) }
         }
-        if (!vm.profile.value.loggedIn)
-            vm.saveProfile(vm.profile.value.copy(loggedIn = true))
+        if (!vm.profile.value.loggedIn) vm.rememberLocalDashboard()
         if (triggerAuto && autoArmed && !autoTriggered && !autoRunning) {
             autoTriggered = true
             startAutoSync()
