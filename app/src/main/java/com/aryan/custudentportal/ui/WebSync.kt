@@ -115,6 +115,11 @@ internal class CuimsNavigationEpoch {
         return true
     }
 
+    // For correlating an HTTP diagnostic only. This does not make an uncommitted document readable.
+    fun identifyResponse(currentUrl: String?, eventUrl: String?): Stamp? =
+        if (eventUrl != null && matches(currentUrl, eventUrl) && (startedUrl == null || startedUrl == eventUrl))
+            Stamp(eventUrl, epoch) else null
+
     fun capture(url: String?): Stamp? =
         url?.takeIf { committed && CuimsOrigin.host(it) != null }?.let { Stamp(it, epoch) }
 
@@ -235,7 +240,11 @@ fun CuimsSyncScreen(vm: AppViewModel, back: () -> Unit, autoStart: Boolean = fal
     var showOfficialStep by remember { mutableStateOf(false) }
     var verifiedSessionHost by remember { mutableStateOf<String?>(null) }
     var entryRecovery by remember { mutableStateOf(CuimsEntryRecovery()) }
-    val showPortalUi = !resultsOnly || officialChallenge || showOfficialStep
+    var initialCheck by remember(resultsOnly) { mutableStateOf(InitialResultsCheck()) }
+    var httpHint by remember { mutableStateOf<Pair<CuimsNavigationEpoch.Stamp, Int>?>(null) }
+    val initialUnavailable = resultsOnly && initialCheck.retryAvailable
+    val showPortalUi = !resultsOnly || officialChallenge || showOfficialStep ||
+        initialCheck.stage == InitialResultsCheck.Stage.HUMAN_STEP
     var attemptedUidStep by remember { mutableStateOf(false) }
     var autoTriggered by remember { mutableStateOf(false) }
     val autoRef = remember { mutableStateOf<() -> Unit>({}) }
@@ -327,7 +336,10 @@ fun CuimsSyncScreen(vm: AppViewModel, back: () -> Unit, autoStart: Boolean = fal
     }
 
     suspend fun probeSignals(): LoginDetect.Signals? {
+        val attempt = initialCheck.attempt
+        if (resultsOnly && !initialCheck.accepts(attempt)) return null
         val wv = webView ?: return null
+        val document = wv.capturePortalDocument() ?: return null
         val latch = kotlinx.coroutines.CompletableDeferred<String>()
         wv.evaluatePortalJavascript(LoginDetect.PROBE_JS) { reply ->
             val raw = reply.value
@@ -338,6 +350,7 @@ fun CuimsSyncScreen(vm: AppViewModel, back: () -> Unit, autoStart: Boolean = fal
             latch.complete(json)
         }
         val json = kotlinx.coroutines.withTimeoutOrNull(3000) { latch.await() } ?: return null
+        if (!wv.isCurrentPortalDocument(document) || (resultsOnly && !initialCheck.accepts(attempt))) return null
         return try {
             val o = JSONObject(json)
             val observed = o.optString("url", "")
@@ -526,6 +539,18 @@ fun CuimsSyncScreen(vm: AppViewModel, back: () -> Unit, autoStart: Boolean = fal
     fun handleSignals(sig: LoginDetect.Signals, triggerAuto: Boolean = true) {
         val url = webView?.url
         if (loading || blockedPage || sig.url != url || CuimsOrigin.host(url) == null) return
+        if (resultsOnly) {
+            if (!initialCheck.accepts(initialCheck.attempt)) return
+            initialCheck = initialCheck.observe(initialCheck.attempt, url, sig)
+            val hint = httpHint
+            if (initialCheck.acceptsEarlyLoadFailure() && hint != null &&
+                webView?.isCurrentPortalDocument(hint.first) == true &&
+                InitialResultsCheck.confirmsUnavailableResponse(hint.second, sig)) {
+                initialCheck = initialCheck.timedOut(initialCheck.attempt)
+                autoArmed = false
+                return
+            }
+        }
         if (LoginDetect.requiresSignIn(sig)) {
             if (LoginDetect.isUidStep(sig)) {
                 val uid = vm.profile.value.uid.trim()
@@ -574,14 +599,15 @@ fun CuimsSyncScreen(vm: AppViewModel, back: () -> Unit, autoStart: Boolean = fal
     }
 
     fun onAutoSyncTap() {
-        if (autoRunning || loading || blockedPage) return
+        val attempt = initialCheck.attempt
+        if (autoRunning || loading || blockedPage || (resultsOnly && !initialCheck.accepts(attempt))) return
         autoArmed = true
         scope.launch {
             val view = webView ?: return@launch
             val sig = probeSignals()
             val liveUrl = view.url
             if (view !== webView || autoRunning || loading || blockedPage ||
-                (sig != null && sig.url != liveUrl)) return@launch
+                (resultsOnly && !initialCheck.accepts(attempt)) || (sig != null && sig.url != liveUrl)) return@launch
             if (sig != null && LoginDetect.isLoggedIn(sig)) {
                 handleSignals(sig, triggerAuto = false)
                 startAutoSync()
@@ -615,8 +641,21 @@ fun CuimsSyncScreen(vm: AppViewModel, back: () -> Unit, autoStart: Boolean = fal
         onDispose { lifecycle.removeObserver(listener) }
     }
 
-    LaunchedEffect(webView) {
-        if (webView == null) return@LaunchedEffect
+    // Independent of onPageFinished, JS callbacks, or the preferred-host load. A silent
+    // renderer or a maintenance page must leave a usable path back to cached results.
+    LaunchedEffect(resultsOnly, initialCheck.attempt, initialCheck.stage) {
+        if (!resultsOnly || initialCheck.stage != InitialResultsCheck.Stage.CHECKING) return@LaunchedEffect
+        val token = initialCheck.attempt
+        delay(InitialResultsCheck.DEADLINE_MS)
+        val next = initialCheck.timedOut(token)
+        if (next.retryAvailable && next != initialCheck) {
+            initialCheck = next
+            autoArmed = false
+        }
+    }
+
+    LaunchedEffect(webView, initialUnavailable) {
+        if (webView == null || initialUnavailable) return@LaunchedEffect
         while (true) {
             if (!blockedPage && !loading) probeSignals()?.let { handleSignals(it) }
             delay(1000)
@@ -629,12 +668,18 @@ fun CuimsSyncScreen(vm: AppViewModel, back: () -> Unit, autoStart: Boolean = fal
     }
 
     fun retryPortal() {
-        val view = webView ?: return
         if (autoRunning) return
+        if (resultsOnly) {
+            initialCheck = initialCheck.retry()
+            httpHint = null
+            error = null
+        }
+        val token = initialCheck.attempt
         if (autoStart || resultsOnly) {
             autoArmed = true
             autoTriggered = false
         }
+        val view = webView ?: return
         if (blockedPage || CuimsOrigin.host(view.url) == null) {
             openPortal(initialHost ?: CuimsOrigin.STUDENTS)
             return
@@ -648,7 +693,11 @@ fun CuimsSyncScreen(vm: AppViewModel, back: () -> Unit, autoStart: Boolean = fal
         scope.launch {
             val sig = probeSignals()
             if (view !== webView || autoRunning || loading || blockedPage ||
-                (sig != null && sig.url != view.url)) return@launch
+                (resultsOnly && !initialCheck.accepts(token)) || (sig != null && sig.url != view.url)) return@launch
+            if (resultsOnly && sig != null && (LoginDetect.requiresSignIn(sig) || LoginDetect.isLoggedIn(sig))) {
+                handleSignals(sig)
+                return@launch
+            }
             val entryHost = if (!officialChallenge) {
                 CuimsEntryRecovery.entryForRetry(view.url, sig)?.let(CuimsOrigin::host)
             } else null
@@ -697,7 +746,7 @@ fun CuimsSyncScreen(vm: AppViewModel, back: () -> Unit, autoStart: Boolean = fal
                     enabled = webView != null, modifier = Modifier.height(32.dp))
             }
         }
-        if (loading) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp))
+        if (loading && !initialUnavailable) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp))
         error?.let {
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
@@ -796,18 +845,33 @@ fun CuimsSyncScreen(vm: AppViewModel, back: () -> Unit, autoStart: Boolean = fal
                             // the previous document readable before a fresh commit.
                             if (!loading) scope.launch { probeSignals()?.let { handleSignals(it) } }
                         }
-                        override fun onReceivedError(v: WebView?, req: WebResourceRequest?, e: WebResourceError?) {
-                            if (v === CuimsWebViewHolder.webView && v != null && req?.isForMainFrame == true &&
-                                CuimsWebViewHolder.navigation.failLoading(v.url, req.url.toString())) {
-                                CuimsWebViewHolder.lastVerifiedDetailUrl = null
-                                loading = false
-                                portalLoggedIn = false
+                        private fun currentLoadError(v: WebView?, req: WebResourceRequest?, message: String) {
+                            if (v == null || v !== CuimsWebViewHolder.webView || req?.isForMainFrame != true) return
+                            val initial = resultsOnly && initialCheck.stage == InitialResultsCheck.Stage.CHECKING
+                            if (resultsOnly && (initialCheck.retryAvailable ||
+                                (initial && !initialCheck.acceptsEarlyLoadFailure()))) return
+                            if (!CuimsWebViewHolder.navigation.failLoading(v.url, req.url.toString())) return
+                            if (initial) initialCheck = initialCheck.timedOut(initialCheck.attempt)
+                            CuimsWebViewHolder.lastVerifiedDetailUrl = null
+                            loading = false
+                            portalLoggedIn = false
+                            if (!resultsOnly || initialCheck.stage != InitialResultsCheck.Stage.HUMAN_STEP)
                                 officialChallenge = false
-                                verifiedSessionHost = null
-                                autoArmed = false
-                                autoJob?.cancel()
-                                error = e?.description?.toString() ?: "Couldn’t reach CUIMS. Saved data hasn’t changed."
-                            }
+                            verifiedSessionHost = null
+                            autoArmed = false
+                            autoJob?.cancel()
+                            error = message
+                        }
+                        override fun onReceivedError(v: WebView?, req: WebResourceRequest?, e: WebResourceError?) {
+                            currentLoadError(v, req, e?.description?.toString() ?: "Couldn’t reach CUIMS.")
+                        }
+                        override fun onReceivedHttpError(v: WebView?, req: WebResourceRequest?, response: android.webkit.WebResourceResponse?) {
+                            val code = response?.statusCode ?: return
+                            if (!resultsOnly || !initialCheck.acceptsEarlyLoadFailure() ||
+                                !InitialResultsCheck.isHardHttpFailure(code) || v == null ||
+                                v !== CuimsWebViewHolder.webView || req?.isForMainFrame != true) return
+                            val stamp = CuimsWebViewHolder.navigation.identifyResponse(v.url, req.url.toString()) ?: return
+                            httpHint = stamp to code
                         }
                     }
                     webView = this
@@ -827,7 +891,7 @@ fun CuimsSyncScreen(vm: AppViewModel, back: () -> Unit, autoStart: Boolean = fal
                 else android.view.View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
                 view.setOnTouchListener(if (hidePortal) android.view.View.OnTouchListener { _, _ -> true } else null)
             }, modifier = Modifier.fillMaxSize())
-            if (initialHost == null) CircularProgressIndicator(Modifier.align(Alignment.Center))
+            if (initialHost == null && !initialUnavailable) CircularProgressIndicator(Modifier.align(Alignment.Center))
             if (blockedPage) {
                 Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface),
                     contentAlignment = Alignment.Center) {
@@ -835,15 +899,14 @@ fun CuimsSyncScreen(vm: AppViewModel, back: () -> Unit, autoStart: Boolean = fal
                 }
             }
             if (resultsOnly && !showPortalUi && !autoRunning && !blockedPage) {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(if (error != null) "Couldn’t check CUIMS. Try again or go back."
-                            else "Checking CUIMS for your results…")
-                        OutlinedButton(onClick = { showOfficialStep = true }) {
-                            Text("Open official sign-in in app")
-                        }
-                    }
-                }
+                ResultsEntryPanel(initialUnavailable || error != null,
+                    failedAfterVerification = error != null && initialCheck.stage == InitialResultsCheck.Stage.VERIFIED,
+                    onBack = back, onShowOfficial = {
+                    showOfficialStep = true
+                    if (initialCheck.retryAvailable) initialCheck = initialCheck.retry()
+                    initialCheck = initialCheck.showHumanStep(initialCheck.attempt)
+                    autoArmed = true
+                })
             }
             if (autoRunning) {
                 Box(
@@ -900,6 +963,7 @@ fun CuimsSyncScreen(vm: AppViewModel, back: () -> Unit, autoStart: Boolean = fal
         }
         Text(
             when {
+                initialUnavailable -> "No new results were fetched."
                 officialChallenge -> "Complete the step shown by CUIMS. Your saved data stays available."
                 loading -> "Checking your CUIMS session…"
                 portalLoggedIn -> "CUIMS session active. Sync available records when needed."
@@ -909,7 +973,10 @@ fun CuimsSyncScreen(vm: AppViewModel, back: () -> Unit, autoStart: Boolean = fal
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
-        Button(onClick = { tapRef.value() }, enabled = !autoRunning && !loading && !blockedPage,
+        val explicitInitialRetry = resultsOnly && (initialCheck.stage == InitialResultsCheck.Stage.CHECKING ||
+            initialUnavailable || error != null)
+        Button(onClick = { if (explicitInitialRetry) retryPortal() else tapRef.value() },
+            enabled = !autoRunning && (!loading || explicitInitialRetry) && !blockedPage,
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).navigationBarsPadding().padding(bottom = 12.dp).height(54.dp), shape = RoundedCornerShape(14.dp)) {
             Icon(Icons.Outlined.Sync, null); Spacer(Modifier.width(8.dp))
             Text(if (resultsOnly) "Retry result sync" else "Sync available data", style = MaterialTheme.typography.labelLarge)
@@ -1022,5 +1089,25 @@ fun CuimsSyncScreen(vm: AppViewModel, back: () -> Unit, autoStart: Boolean = fal
                 }) { Text("Confirm import") }
             },
             dismissButton = { TextButton(onClick = { result = null }) { Text("Cancel") } })
+    }
+}
+
+
+/** Pure screen state: the last saved results remain accessible even if CUIMS never responds. */
+@Composable
+internal fun ResultsEntryPanel(
+    unavailable: Boolean, failedAfterVerification: Boolean, onBack: () -> Unit, onShowOfficial: () -> Unit
+) {
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Column(Modifier.padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            if (unavailable) {
+                Text(if (failedAfterVerification) "CUIMS couldn’t finish refreshing results." else "CUIMS didn’t confirm a session.")
+                Text("Any previously saved results and CGPA were kept.", style = MaterialTheme.typography.bodySmall)
+                TextButton(onClick = onBack) { Text("Back to saved results") }
+            } else {
+                Text("Checking CUIMS for your results…")
+            }
+            OutlinedButton(onClick = onShowOfficial) { Text("Open official sign-in in app") }
+        }
     }
 }
