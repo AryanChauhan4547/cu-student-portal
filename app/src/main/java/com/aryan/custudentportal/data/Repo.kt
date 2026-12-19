@@ -175,7 +175,14 @@ class Repo(private val db: PortalDb) {
             val codesByName = if (origin.verifiedPortal) verifiedSubjectCodesByName(r) else emptyMap()
             fun permitsPromotion(name: String, code: String) =
                 codesByName[subjectNameKey(name)]?.singleOrNull() == subjectCodeKey(code)
+            val resultCodesBySemesterName = r.results.mapNotNull { row ->
+                val name = subjectNameKey(row.subject)
+                val code = subjectCodeKey(row.code)
+                if (name.isBlank() || code.isBlank()) null else (row.semester to name) to code
+            }.groupBy({ it.first }, { it.second }).mapValues { (_, codes) -> codes.toSet() }
             db.withTransaction {
+                val startingResults = r.results.map { it.semester }.distinct()
+                    .associateWith { dao.resultsForSemester(it) }
                 for (a in r.attendance.takeIf { origin.verifiedPortal }.orEmpty()) {
                     if (!a.exactCounts || a.total < 0 || a.attended !in 0..a.total) continue
                     val name = a.name.trim()
@@ -233,11 +240,37 @@ class Repo(private val db: PortalDb) {
                     count++
                 }
                 for (res in r.results) {
-                    val existing = (if (res.code.isNotBlank()) dao.resultBySemCode(res.semester, res.code) else null)
-                        ?: dao.resultBySemName(res.semester, res.subject)
+                    val name = res.subject.trim()
+                    if (name.isBlank()) continue
+                    val nameKey = subjectNameKey(name)
+                    val code = res.code.trim()
+                    val codeKey = subjectCodeKey(code)
+                    val semester = dao.resultsForSemester(res.semester)
+                    val sameName = semester.filter { subjectNameKey(it.subjectName) == nameKey }
+                    val incomingCodes = resultCodesBySemesterName[res.semester to nameKey].orEmpty()
+                    // A same-code refresh can change the display name. That
+                    // must not erase conflicting evidence for a later row.
+                    val previouslyCodedName = startingResults.getValue(res.semester).any {
+                        it.code.isNotBlank() && subjectNameKey(it.subjectName) == nameKey
+                    }
+                    val existing = if (codeKey.isNotEmpty()) {
+                        val exact = semester.filter { subjectCodeKey(it.code) == codeKey }
+                        if (exact.size > 1) continue // Do not choose arbitrarily among legacy duplicates.
+                        exact.singleOrNull() ?: sameName.singleOrNull()?.takeIf {
+                            origin.verifiedPortal && it.code.isBlank() && !previouslyCodedName &&
+                                incomingCodes.singleOrNull() == codeKey
+                        }
+                    } else {
+                        // A name-only row cannot replace a coded result or become a duplicate
+                        // of one seen in this semester, including later in this same import.
+                        if (previouslyCodedName || incomingCodes.isNotEmpty() || sameName.size > 1 ||
+                            sameName.any { it.code.isNotBlank() }) continue
+                        sameName.singleOrNull()
+                    }
                     dao.upsertResult(SemesterResult(
-                        id = existing?.id ?: 0, semester = res.semester, subjectName = res.subject,
-                        code = res.code, grade = res.grade, gradePoint = res.gradePoint,
+                        id = existing?.id ?: 0, semester = res.semester, subjectName = name,
+                        code = existing?.code?.takeIf { it.isNotBlank() } ?: code,
+                        grade = res.grade, gradePoint = res.gradePoint,
                         credits = res.credits, source = source))
                     count++
                 }

@@ -78,11 +78,8 @@ interface PortalDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun upsertResult(r: SemesterResult): Long
     @Delete suspend fun deleteResult(r: SemesterResult)
 
-    @Query("SELECT * FROM semester_results WHERE semester = :sem AND code = :code AND code != '' LIMIT 1")
-    suspend fun resultBySemCode(sem: Int, code: String): SemesterResult?
-
-    @Query("SELECT * FROM semester_results WHERE semester = :sem AND subjectName = :name COLLATE NOCASE LIMIT 1")
-    suspend fun resultBySemName(sem: Int, name: String): SemesterResult?
+    @Query("SELECT * FROM semester_results WHERE semester = :semester")
+    suspend fun resultsForSemester(semester: Int): List<SemesterResult>
 
     @Query("SELECT * FROM module_items WHERE kind = :kind ORDER BY date DESC, updatedAt DESC")
     fun moduleItems(kind: String): Flow<List<ModuleItem>>
