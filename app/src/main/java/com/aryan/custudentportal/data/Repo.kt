@@ -392,64 +392,153 @@ class Repo(private val db: PortalDb) {
         root.toString(2)
     }
 
-    suspend fun importJson(json: String): Int = withContext(Dispatchers.IO) {
-        val root = JSONObject(json); var count = 0
+    suspend fun importJson(json: String): Int = mergeJsonBackup(json).added
+
+    /** Merge an explicitly selected local backup into known missing keys only. */
+    suspend fun mergeJsonBackup(json: String): BackupMergeReceipt = withContext(Dispatchers.IO) {
+        val root = JSONObject(json)
+        fun JSONArray.objects(): List<JSONObject> = (0 until length()).map(::getJSONObject)
         db.withTransaction {
-            val subs = root.optJSONArray("subjects") ?: JSONArray()
-            for (i in 0 until subs.length()) { val o = subs.getJSONObject(i)
-                val name = o.optString("name").trim(); if (name.isBlank()) continue
+            var added = 0
+            var kept = 0
+            var skipped = 0
+            val source = BACKUP_IMPORT_SOURCE
+            // A code-less backup child can only reattach to an unambiguous,
+            // already code-less parent. A coincident display name is not a code.
+            suspend fun childSubject(name: String, code: String): Long? {
+                val existing = matchSubject(name, code, promoteCode = false).existing ?: return null
+                if (code.isBlank() && existing.code.isNotBlank()) return null
+                // The export includes parent subjects. A child with no known parent
+                // must not create a default course that never appeared in the file.
+                return existing.id
+            }
+
+            for (o in (root.optJSONArray("subjects") ?: JSONArray()).objects()) {
+                val name = o.optString("name").trim()
                 val code = o.optString("code").trim()
-                // A backup code is input, not proof that a cached name-only
-                // row and its already-synced children belong to that code.
+                if (name.isBlank()) { skipped++; continue }
+                // A backup can't assign an identity to a cached course or replace its fields.
                 val match = matchSubject(name, code, promoteCode = false)
-                if (match.ambiguous) continue
-                val ex = match.existing
-                if (ex != null && ex.source in setOf(OFFICIAL_ATTENDANCE_SOURCE,
-                    ImportSource.CUIMS_AUTO.tag, ImportSource.CUIMS_REVIEWED.tag)
-                ) continue
-                val storedCode = ex?.code?.takeIf { it.isNotBlank() } ?: code
-                val s = Subject(id = ex?.id ?: 0, name = name, code = storedCode, credits = o.optInt("credits", 3),
+                if (match.ambiguous || (code.isBlank() && match.existing?.code?.isNotBlank() == true)) {
+                    skipped++; continue
+                }
+                if (match.existing != null) { kept++; continue }
+                val written = dao.insertSubjectIfMissing(Subject(
+                    name = name, code = code, credits = o.optInt("credits", 3),
                     teacher = o.optString("teacher"), leaves = o.optInt("leaves"),
-                    baseAttended = o.optInt("baseAttended"), baseTotal = o.optInt("baseTotal"), source = "import")
-                if (storedCode.isNotBlank() &&
-                    dao.attendanceSubjectCandidatesByCode(storedCode.trim()).any { it.id != ex?.id }
-                ) continue
-                if (ex == null) {
-                    if (dao.insertSubjectIfMissing(s) <= 0) continue
-                } else if (dao.updateSubject(s) != 1) continue
-                count++ }
-            val slots = root.optJSONArray("slots") ?: JSONArray()
-            for (i in 0 until slots.length()) { val o = slots.getJSONObject(i)
-                val sid = subjectIdFor(o.optString("subject"), o.optString("subjectCode"), "import") ?: continue
-                dao.upsertSlot(Slot(subjectId = sid, dayOfWeek = o.optInt("day", 1), startMin = o.optInt("startMin", 540),
-                    endMin = o.optInt("endMin", 590), room = o.optString("room"), teacher = o.optString("teacher"),
+                    baseAttended = o.optInt("baseAttended"), baseTotal = o.optInt("baseTotal"), source = source
+                ))
+                if (written > 0) added++ else kept++
+            }
+            for (o in (root.optJSONArray("slots") ?: JSONArray()).objects()) {
+                val day = o.optString("day").trim().toIntOrNull() ?: -1
+                val start = o.optString("startMin").trim().toIntOrNull() ?: -1
+                val end = o.optString("endMin").trim().toIntOrNull() ?: -1
+                if (day !in 1..7 || start !in 0..1439 || end !in (start + 1)..1440) { skipped++; continue }
+                val sid = childSubject(o.optString("subject").trim(), o.optString("subjectCode").trim())
+                if (sid == null) { skipped++; continue }
+                val written = dao.insertMissingSlot(Slot(
+                    subjectId = sid, dayOfWeek = day, startMin = start, endMin = end,
+                    room = o.optString("room"), teacher = o.optString("teacher"),
                     teacherCode = o.optString("teacherCode"), groupName = o.optString("group"),
-                    type = o.optString("type", "Lecture"), source = "import")); count++ }
-            val asm = root.optJSONArray("assessments") ?: JSONArray()
-            for (i in 0 until asm.length()) { val o = asm.getJSONObject(i)
-                val sid = subjectIdFor(o.optString("subject"), o.optString("subjectCode"), "import") ?: continue
-                dao.upsertAssessment(Assessment(subjectId = sid, name = o.optString("name", "Exam"),
-                    marks = o.optDouble("marks"), maxMarks = o.optDouble("maxMarks", 100.0),
-                    date = o.optString("date"), source = "import")); count++ }
-            val res = root.optJSONArray("results") ?: JSONArray()
-            for (i in 0 until res.length()) { val o = res.getJSONObject(i)
-                // Backups may include a deliberately saved local "Current" (0) term.
-                // Preserve explicit local values, but never manufacture term 1 for a missing one.
-                val term = o.optString("semester").trim().toIntOrNull()?.takeIf { it >= 0 } ?: continue
-                dao.upsertResult(SemesterResult(semester = term, subjectName = o.optString("subjectName"),
-                    code = o.optString("code"), grade = o.optString("grade"),
+                    type = o.optString("type", "Lecture"), source = source
+                ))
+                if (written > 0) added++ else kept++
+            }
+            data class RestoreMark(val subject: String, val code: String, val name: String,
+                                   val date: String, val earned: Double, val possible: Double)
+            val marks = (root.optJSONArray("assessments") ?: JSONArray()).objects().mapNotNull { o ->
+                val name = o.optString("name").trim()
+                val subject = o.optString("subject").trim()
+                val earned = o.optDouble("marks")
+                val maximum = o.optDouble("maxMarks")
+                if (subject.isBlank() || name.isBlank() || o.isNull("date") || !earned.isFinite() || !maximum.isFinite()) {
+                    skipped++; null
+                } else RestoreMark(subject, o.optString("subjectCode").trim(), name, o.optString("date").trim(), earned, maximum)
+            }
+            for ((_, group) in marks.groupBy {
+                val parent = if (it.code.isBlank()) "name:" + subjectNameKey(it.subject) else "code:" + subjectCodeKey(it.code)
+                Triple(parent, it.name.lowercase(), it.date)
+            }) {
+                val m = group.first()
+                if (group.map { it.earned to it.possible }.distinct().size != 1) { skipped += group.size; continue }
+                val sid = childSubject(m.subject, m.code)
+                if (sid == null) { skipped += group.size; continue }
+                if (dao.assessmentKeyExists(sid, m.name, m.date)) { kept += group.size; continue }
+                val written = dao.insertMissingAssessment(Assessment(
+                    subjectId = sid, name = m.name, marks = m.earned, maxMarks = m.possible, date = m.date, source = source
+                ))
+                if (written > 0) { added++; kept += group.size - 1 } else kept += group.size
+            }
+
+            // The current schema intentionally permits legacy rows without a course code.
+            // Preflight this entire backup and never manufacture or promote a result identity.
+            val candidates = (root.optJSONArray("results") ?: JSONArray()).objects().mapNotNull { o ->
+                val term = o.optString("semester").trim().toIntOrNull()?.takeIf { it >= 0 }
+                val name = o.optString("subjectName").trim()
+                val letter = o.optString("grade").trim()
+                if (term == null || name.isBlank()) {
+                    skipped++; null
+                } else SemesterResult(
+                    semester = term, subjectName = name, code = ResultEvidence.courseCode(o.optString("code")), grade = letter,
                     gradePoint = ResultEvidence.points(o.optString("gradePoint")) ?: ResultEvidence.NO_POINTS,
-                    credits = ResultEvidence.credits(o.optString("credits")) ?: ResultEvidence.NO_CREDITS, source = "import")); count++ }
-            val mods = root.optJSONArray("modules") ?: JSONArray()
-            for (i in 0 until mods.length()) { val o = mods.getJSONObject(i)
-                val kind = o.optString("kind", "notices")
-                val existing = dao.moduleByKindTitleDate(kind, o.optString("title"), o.optString("date"))
-                if (existing?.source == "cuims-course-plan") continue
-                dao.upsertModuleItem(ModuleItem(kind = o.optString("kind", "notices"), title = o.optString("title"),
-                    body = o.optString("body"), date = o.optString("date"), amount = o.optDouble("amount"),
-                    paid = o.optDouble("paid"), status = o.optString("status"), source = "import")); count++ }
-            if (count > 0) dao.insertSyncLog(SyncLog(source = "import", detail = "JSON import $count records", count = count))
+                    credits = ResultEvidence.credits(o.optString("credits")) ?: ResultEvidence.NO_CREDITS,
+                    source = source, updatedAt = 0L
+                )
+            }
+            fun codeKey(row: SemesterResult) = subjectCodeKey(ResultEvidence.courseCode(row.code))
+            fun nameKey(row: SemesterResult) = subjectNameKey(row.subjectName)
+            for ((term, rows) in candidates.groupBy { it.semester }) {
+                val existing = dao.resultsForSemester(term).toMutableList()
+                val codedNames = rows.filter { it.code.isNotBlank() }.map(::nameKey).toSet()
+                for ((_, group) in rows.groupBy {
+                    if (it.code.isBlank()) "name:" + nameKey(it) else "code:" + codeKey(it)
+                }) {
+                    val first = group.first()
+                    val code = codeKey(first)
+                    val name = nameKey(first)
+                    val sameName = existing.filter { nameKey(it) == name }
+                    val alreadySaved = if (code.isBlank()) sameName.singleOrNull()?.code?.isBlank() == true
+                        else existing.any { codeKey(it) == code }
+                    if (alreadySaved) { kept += group.size; continue }
+                    val ambiguousAlias = if (code.isBlank()) name in codedNames || sameName.isNotEmpty()
+                        else sameName.any { it.code.isBlank() }
+                    if (ambiguousAlias || group.distinct().size > 1) {
+                        skipped += group.size
+                        continue
+                    }
+                    val row = first.copy(updatedAt = System.currentTimeMillis())
+                    if (dao.upsertResult(row) > 0) {
+                        existing += row
+                        added++
+                        kept += group.size - 1
+                    } else skipped += group.size
+                }
+            }
+            val modules = (root.optJSONArray("modules") ?: JSONArray()).objects().mapNotNull { o ->
+                val kind = o.optString("kind").trim()
+                val title = o.optString("title").trim()
+                if (kind.isBlank() || title.isBlank() || o.isNull("date")) { skipped++; null }
+                else ModuleItem(
+                    kind = kind, title = title, body = o.optString("body"), date = o.optString("date").trim(),
+                    amount = o.optDouble("amount", 0.0), paid = o.optDouble("paid", 0.0), status = o.optString("status"),
+                    source = source, updatedAt = 0L
+                )
+            }
+            fun moduleKey(row: ModuleItem) = Triple(row.kind.trim().lowercase(), row.title.trim().lowercase(), row.date.trim())
+            val storedModules = dao.modulesOnce().map(::moduleKey).toSet()
+            for ((key, group) in modules.groupBy(::moduleKey)) {
+                if (key in storedModules) { kept += group.size; continue }
+                if (group.map { it.copy(kind = key.first, title = key.second) }.distinct().size != 1) {
+                    skipped += group.size
+                    continue
+                }
+                if (dao.upsertModuleItem(group.first().copy(updatedAt = System.currentTimeMillis())) > 0) {
+                    added++; kept += group.size - 1
+                } else skipped += group.size
+            }
+            if (added > 0) dao.insertSyncLog(SyncLog(source = source, detail = "Backup merge added $added records", count = added))
+            BackupMergeReceipt(added, kept, skipped)
         }
-        count
     }
 }

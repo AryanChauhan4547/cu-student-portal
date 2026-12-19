@@ -154,8 +154,31 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     suspend fun exportJson(): String = repo.exportJson()
     fun importJson(json: String, onDone: (Int) -> Unit = {}) = viewModelScope.launch {
-        try { val n = repo.importJson(json); toast("Imported $n records"); onDone(n) }
-        catch (e: Exception) { toast("Import failed: ${e.message}") }
+        try {
+            val receipt = repo.mergeJsonBackup(json)
+            toast(buildList {
+                add(when (receipt.added) {
+                    0 -> "No new records were restored."
+                    1 -> "Backup: 1 new record added."
+                    else -> "Backup: ${receipt.added} new records added."
+                })
+                when (receipt.keptExisting) {
+                    0 -> Unit
+                    1 -> add("1 existing entry kept.")
+                    else -> add("${receipt.keptExisting} existing entries kept.")
+                }
+                when (receipt.skipped) {
+                    0 -> Unit
+                    1 -> add("1 incomplete or ambiguous entry skipped.")
+                    else -> add("${receipt.skipped} incomplete or ambiguous entries skipped.")
+                }
+            }.joinToString(" "))
+            onDone(receipt.added)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            toast("Backup could not be imported. Existing records were kept.")
+        }
     }
 
     // ---- Security pack (app PIN lock; CUIMS password is never stored) ----

@@ -5,6 +5,11 @@ import com.aryan.custudentportal.domain.ResultEvidence
 import com.aryan.custudentportal.domain.ParseResult
 import com.aryan.custudentportal.domain.ParsedProfile
 
+internal const val BACKUP_IMPORT_SOURCE = "import"
+
+/** Ordinary backup imports merge into the device, never replacing saved records. */
+data class BackupMergeReceipt(val added: Int, val keptExisting: Int, val skipped: Int)
+
 /** Rows accepted by a committed Room import, not the parser's candidate counts. */
 data class SavedImportRows(
     val attendance: Int = 0,

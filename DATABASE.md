@@ -43,10 +43,20 @@ Incremental merge, upsert by natural key (subject code; slot day+start+subject;
 assessment subject+name+date). **Manual data is never wiped.**
 Portal wins for totals, with a guard: in *merge* mode totals never shrink
 (`max(old, new)`); *replace* mode (explicit checkbox on the review screen)
-sets exact portal values. Every row carries provenance (`source`) and
-`updated_at`; every import writes a `sync_log` row shown as "last synced".
+sets exact portal values. Rows carry a source and timestamp. A committed
+table import records its source in `sync_log`; this is an app-wide activity
+record, not proof every section refreshed.
 
-## Backup
+## Local backup
 
-Versioned JSON export/import of all tables via the Storage Access Framework
-(Settings → Export/Import backup). Import is transactional.
+Settings → Export/Import backup uses the existing versioned JSON format.
+Import is a transactional merge: it adds missing, identifiable records and
+keeps existing records, including newer CUIMS marks, slots and grades. It
+skips incomplete or ambiguous records instead of guessing a link. Importing
+the same file again does not refresh its timestamp or create duplicates.
+The receipt distinguishes new, retained and skipped entries.
+
+A local import does not confirm whose CUIMS account is active or whether an
+individual section is current. The screen's table activity label is app-wide
+and identifies local backup, pasted data or CUIMS imports separately. Android
+system backup behavior and the contents of exported files are unchanged.

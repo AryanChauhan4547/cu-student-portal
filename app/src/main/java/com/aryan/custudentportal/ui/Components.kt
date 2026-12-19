@@ -28,6 +28,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.aryan.custudentportal.data.AttendanceRecord
+import com.aryan.custudentportal.data.BACKUP_IMPORT_SOURCE
+import com.aryan.custudentportal.data.ImportSource
+import com.aryan.custudentportal.data.SyncLog
 import kotlinx.coroutines.delay
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -200,13 +203,20 @@ fun EmptyState(title: String, body: String, action: String? = null, onAction: ((
     }
 }
 
-internal fun tableImportLabel(at: Long?): String =
-    if (at == null || at <= 0L) "no table import yet" else "last table import ${relativeTime(at)}"
+internal fun tableImportLabel(log: SyncLog?, now: Long = System.currentTimeMillis()): String {
+    if (log == null) return "no app-wide table import yet"
+    val label = when (log.source) {
+        ImportSource.CUIMS_AUTO.tag, ImportSource.CUIMS_REVIEWED.tag -> "CUIMS table import"
+        BACKUP_IMPORT_SOURCE -> "local backup import"
+        ImportSource.PASTED_TEXT.tag -> "pasted data import"
+        else -> "table import"
+    }
+    return "app-wide $label · ${relativeTime(log.at, now)}"
+}
 
-fun relativeTime(at: Long): String {
-    if (at == 0L) return "never synced"
-    val diff = System.currentTimeMillis() - at
-    val min = diff / 60000
+fun relativeTime(at: Long, now: Long = System.currentTimeMillis()): String {
+    if (at <= 0L || at > now) return "time unavailable"
+    val min = (now - at) / 60000
     return when {
         min < 1 -> "just now"; min < 60 -> "${min}m ago"
         min < 1440 -> "${min / 60}h ago"; else -> "${min / 1440}d ago"

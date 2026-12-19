@@ -199,7 +199,7 @@ fun HomeScreen(vm: AppViewModel, go: (String) -> Unit) {
             Row(verticalAlignment = Alignment.Bottom) {
                 Column(Modifier.weight(1f)) {
                     Text("Your Subjects", style = MaterialTheme.typography.headlineSmall)
-                    Text("${summaries.size} subjects · ${tableImportLabel(lastSync?.at)}",
+                    Text("${summaries.size} subjects · ${tableImportLabel(lastSync)}",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 TextButton(onClick = { go("autosync") }) {
@@ -296,7 +296,7 @@ fun TimetableScreen(vm: AppViewModel, go: (String) -> Unit) {
                 Spacer(Modifier.weight(1f))
                 IconButton(onClick = { adding = true }) { Icon(Icons.Filled.Add, "Add class") }
             }
-            Text("${daySlots.size} classes scheduled · ${tableImportLabel(lastSync?.at)}",
+            Text("${daySlots.size} classes scheduled · ${tableImportLabel(lastSync)}",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.height(14.dp))
             LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -444,7 +444,7 @@ fun MarksScreen(vm: AppViewModel, go: (String) -> Unit) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("Performance Radar", style = MaterialTheme.typography.headlineSmall)
-                    Text("Tap points for details · ${tableImportLabel(lastSync?.at)}",
+                    Text("Tap points for details · ${tableImportLabel(lastSync)}",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Pill("${"%.1f".format(avg)}% avg", Palette.BrandRedBright)

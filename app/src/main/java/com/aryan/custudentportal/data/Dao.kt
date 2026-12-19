@@ -39,6 +39,7 @@ interface PortalDao {
     fun slots(): Flow<List<Slot>>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun upsertSlot(s: Slot): Long
+    @Insert(onConflict = OnConflictStrategy.IGNORE) suspend fun insertMissingSlot(s: Slot): Long
     @Delete suspend fun deleteSlot(s: Slot)
 
     @Query("SELECT * FROM attendance_records ORDER BY date DESC")
@@ -70,6 +71,9 @@ interface PortalDao {
     fun marksSummaries(): Flow<List<MarksSummary>>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun upsertAssessment(a: Assessment): Long
+    @Insert(onConflict = OnConflictStrategy.IGNORE) suspend fun insertMissingAssessment(a: Assessment): Long
+    @Query("SELECT EXISTS(SELECT 1 FROM assessments WHERE subjectId = :subjectId AND trim(name) = :name COLLATE NOCASE AND trim(date) = :date)")
+    suspend fun assessmentKeyExists(subjectId: Long, name: String, date: String): Boolean
     @Delete suspend fun deleteAssessment(a: Assessment)
 
     @Query("SELECT * FROM semester_results ORDER BY semester, subjectName")
@@ -93,7 +97,9 @@ interface PortalDao {
     suspend fun moduleByKindTitleDate(kind: String, title: String, date: String): ModuleItem?
     @Delete suspend fun deleteModuleItem(i: ModuleItem)
 
-    @Query("SELECT * FROM sync_log ORDER BY at DESC LIMIT 1")
+    // Wall clocks may move backward or be carried across devices by a restore.
+    // The local sequence, not a future wall-clock stamp, identifies the latest import.
+    @Query("SELECT * FROM sync_log ORDER BY id DESC LIMIT 1")
     fun lastSync(): Flow<SyncLog?>
 
     @Insert suspend fun insertSyncLog(l: SyncLog)
