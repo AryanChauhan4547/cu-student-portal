@@ -136,16 +136,17 @@ internal class CuimsEntryRecovery(private val retainedDetailUrl: String? = null)
     private var returnedToEntry = false
 
     /** One automatic return per screen, only from the retained verified detail. */
-    fun entryForRetainedDetail(currentUrl: String?, signals: LoginDetect.Signals): String? {
+    fun entryForRetainedDetail(currentUrl: String?, signals: LoginDetect.Signals, preserveHumanStep: Boolean = false): String? {
         if (returnedToEntry || retainedDetailUrl == null || currentUrl != retainedDetailUrl) return null
-        val entry = entryForRetry(currentUrl, signals) ?: return null
+        val entry = entryForRetry(currentUrl, signals, preserveHumanStep) ?: return null
         returnedToEntry = true
         return entry
     }
 
     companion object {
         /** Never navigate an active sign-in step, a confirmed dashboard, or a stale probe. */
-        fun entryForRetry(currentUrl: String?, signals: LoginDetect.Signals?): String? {
+        fun entryForRetry(currentUrl: String?, signals: LoginDetect.Signals?, preserveHumanStep: Boolean = false): String? {
+            if (preserveHumanStep) return null
             val host = CuimsOrigin.host(currentUrl) ?: return null
             if (signals == null || signals.url != currentUrl ||
                 LoginDetect.requiresSignIn(signals) || LoginDetect.isLoggedIn(signals)) return null
@@ -574,13 +575,14 @@ fun CuimsSyncScreen(vm: AppViewModel, back: () -> Unit, autoStart: Boolean = fal
         if (!LoginDetect.isLoggedIn(sig)) {
             if (triggerAuto && autoArmed && !autoTriggered && !autoRunning &&
                 !officialChallenge && !showOfficialStep && error == null) {
-                entryRecovery.entryForRetainedDetail(url, sig)
+                entryRecovery.entryForRetainedDetail(url, sig, resultsOnly && initialCheck.humanStepActive)
                     ?.let(CuimsOrigin::host)?.let { loadPortalEntry(it) }
             }
             return
         }
         CuimsWebViewHolder.lastVerifiedDetailUrl = null
         val justLoggedIn = !portalLoggedIn
+        if (resultsOnly) error = null
         officialChallenge = false
         showOfficialStep = false
         attemptedUidStep = false
@@ -617,7 +619,7 @@ fun CuimsSyncScreen(vm: AppViewModel, back: () -> Unit, autoStart: Boolean = fal
             } else {
                 portalLoggedIn = false
                 val entryHost = if (!officialChallenge) {
-                    CuimsEntryRecovery.entryForRetry(liveUrl, sig)?.let(CuimsOrigin::host)
+                    CuimsEntryRecovery.entryForRetry(liveUrl, sig, resultsOnly && initialCheck.humanStepActive)?.let(CuimsOrigin::host)
                 } else null
                 if (entryHost != null) loadPortalEntry(entryHost)
                 else vm.toast("Could not confirm the CUIMS session yet. Retry or return to saved data.")
@@ -699,7 +701,7 @@ fun CuimsSyncScreen(vm: AppViewModel, back: () -> Unit, autoStart: Boolean = fal
                 return@launch
             }
             val entryHost = if (!officialChallenge) {
-                CuimsEntryRecovery.entryForRetry(view.url, sig)?.let(CuimsOrigin::host)
+                CuimsEntryRecovery.entryForRetry(view.url, sig, resultsOnly && initialCheck.humanStepActive)?.let(CuimsOrigin::host)
             } else null
             if (entryHost != null) loadPortalEntry(entryHost)
             else {
@@ -799,7 +801,7 @@ fun CuimsSyncScreen(vm: AppViewModel, back: () -> Unit, autoStart: Boolean = fal
                         override fun onPageStarted(v: WebView?, u: String?, f: android.graphics.Bitmap?) {
                             if (v == null || v !== CuimsWebViewHolder.webView) return
                             CuimsWebViewHolder.navigation.start(u)
-                            officialChallenge = false
+                            if (!resultsOnly || !initialCheck.humanStepActive) officialChallenge = false
                             CuimsWebViewHolder.lastVerifiedDetailUrl = null
                             if (CuimsOrigin.host(u) == null) {
                                 v.stopLoading()
@@ -855,10 +857,11 @@ fun CuimsSyncScreen(vm: AppViewModel, back: () -> Unit, autoStart: Boolean = fal
                             CuimsWebViewHolder.lastVerifiedDetailUrl = null
                             loading = false
                             portalLoggedIn = false
-                            if (!resultsOnly || initialCheck.stage != InitialResultsCheck.Stage.HUMAN_STEP)
+                            if (!resultsOnly || !initialCheck.humanStepActive) {
                                 officialChallenge = false
+                                autoArmed = false
+                            }
                             verifiedSessionHost = null
-                            autoArmed = false
                             autoJob?.cancel()
                             error = message
                         }
@@ -965,6 +968,7 @@ fun CuimsSyncScreen(vm: AppViewModel, back: () -> Unit, autoStart: Boolean = fal
             when {
                 initialUnavailable -> "No new results were fetched."
                 officialChallenge -> "Complete the step shown by CUIMS. Your saved data stays available."
+                resultsOnly && initialCheck.humanStepActive -> "Official CUIMS is open in the app."
                 loading -> "Checking your CUIMS session…"
                 portalLoggedIn -> "CUIMS session active. Sync available records when needed."
                 else -> "Sync waits for a verified CUIMS session."

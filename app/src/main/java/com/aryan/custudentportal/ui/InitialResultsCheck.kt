@@ -9,6 +9,7 @@ internal data class InitialResultsCheck(
     val stage: Stage = Stage.CHECKING
 ) {
     enum class Stage { CHECKING, HUMAN_STEP, VERIFIED, RETRY_AVAILABLE }
+    val humanStepActive get() = stage == Stage.HUMAN_STEP
     val retryAvailable get() = stage == Stage.RETRY_AVAILABLE
     fun accepts(token: Long) = token == attempt && !retryAvailable
 

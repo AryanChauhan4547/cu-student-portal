@@ -3,6 +3,7 @@ package com.aryan.custudentportal
 import com.aryan.custudentportal.domain.CuimsOrigin
 import com.aryan.custudentportal.domain.LoginDetect
 import com.aryan.custudentportal.ui.CuimsNavigationEpoch
+import com.aryan.custudentportal.ui.CuimsEntryRecovery
 import com.aryan.custudentportal.ui.InitialResultsCheck
 import com.aryan.custudentportal.ui.InitialResultsCheck.Stage
 import org.junit.Assert.*
@@ -59,6 +60,17 @@ class InitialResultsReadinessTest {
             assertEquals(Stage.HUMAN_STEP, userReload.stage)
             assertEquals(Stage.VERIFIED, userReload.observe(userReload.attempt, route, dashboard).stage)
         }
+    }
+
+    @Test fun retainedNavigationHintCannotDisplaceHumanStepDuringSameRouteTransitions() {
+        val first = InitialResultsCheck()
+        val human = first.observe(first.attempt, route, ordinary.copy(hasCaptchaField = true))
+        val transitioning = human.observe(human.attempt, route, ordinary)
+        assertTrue(transitioning.humanStepActive)
+        val recovery = CuimsEntryRecovery(route)
+        assertNull(recovery.entryForRetainedDetail(route, ordinary, transitioning.humanStepActive))
+        assertNull(CuimsEntryRecovery.entryForRetry(route, ordinary, transitioning.humanStepActive))
+        assertEquals("https://${CuimsOrigin.STUDENTS}", recovery.entryForRetainedDetail(route, ordinary))
     }
 
     @Test fun explicitOpenShowsOfficialStepWithoutCreatingVerifiedState() {
