@@ -106,12 +106,21 @@ data class SyncLog(
     val count: Int = 0
 )
 
-/** SQL-computed per-subject aggregate: base totals + marked records. */
+internal const val OFFICIAL_ATTENDANCE_SOURCE = "cuims-attendance"
+
+enum class ImportSource(val tag: String, val verifiedPortal: Boolean) {
+    CUIMS_AUTO("cuims-autosync", true),
+    CUIMS_REVIEWED("cuims-webview", true),
+    PASTED_TEXT("paste", false)
+}
+
+/** Official attendance totals; local what-if inputs never alter them. */
 data class SubjectSummary(
     val id: Long, val name: String, val code: String, val credits: Int,
     val teacher: String, val leaves: Int, val targetOverride: Int?,
     val attended: Int, val total: Int, val source: String, val updatedAt: Long
 ) {
+    val hasOfficialAttendance: Boolean get() = source == OFFICIAL_ATTENDANCE_SOURCE
     val percent: Double get() = if (total == 0) 0.0 else attended * 100.0 / total
 }
 

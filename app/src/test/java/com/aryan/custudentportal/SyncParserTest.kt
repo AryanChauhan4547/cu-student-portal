@@ -35,6 +35,16 @@ class SyncParserTest {
         val pctOnly = r.attendance.first { it.code == "26CAT-611" }
         assertEquals(82, pctOnly.attended)
         assertEquals(100, pctOnly.total)
+        assertFalse(pctOnly.exactCounts)
+        assertEquals(1, AutoSync.sectionCount(AutoSync.steps.first { it.label == "Attendance" }, r))
+    }
+
+    @Test fun structuredExactAttendanceBeatsBodyPercentage() {
+        val json = """{"page_title":"Attendance","url":"https://students.cuchd.in/attendance","tables":[[["Databases 26CAT-601 20/25 80%"]]],"text":"Databases 26CAT-601 99%"}"""
+        val row = CuimsParser.parseExtractorJson(json).attendance.single()
+        assertEquals(20, row.attended)
+        assertEquals(25, row.total)
+        assertTrue(row.exactCounts)
     }
 
     @Test fun tableTimetableExtractorJson() {

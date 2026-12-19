@@ -61,7 +61,19 @@ object Logic {
     }
 }
 
-data class ParsedAttendance(val name: String, val code: String, val attended: Int, val total: Int, val percent: Double?)
+data class ParsedAttendance(
+    val name: String, val code: String, val attended: Int, val total: Int, val percent: Double?,
+    val exactCounts: Boolean = true
+)
+
+private fun Iterable<ParsedAttendance>.preferExactCounts(): List<ParsedAttendance> {
+    val rows = linkedMapOf<String, ParsedAttendance>()
+    forEach { row ->
+        val key = row.code.ifBlank { row.name }.lowercase()
+        if (row.exactCounts || rows[key]?.exactCounts != true) rows[key] = row
+    }
+    return rows.values.toList()
+}
 data class ParsedSlot(val day: Int, val startMin: Int, val endMin: Int, val subject: String, val room: String, val teacher: String, val group: String, val type: String)
 data class ParsedMark(val subject: String, val code: String, val exam: String, val marks: Double, val maxMarks: Double)
 data class ParsedResultRow(val semester: Int, val subject: String, val code: String, val grade: String, val gradePoint: Double, val credits: Int)
@@ -116,8 +128,7 @@ object AutoSync {
 
     /** Merge per-section extracts into one review; skipped sections become notes. */
     fun merge(parts: List<ParseResult>, notes: List<String>): ParseResult {
-        val att = parts.flatMap { it.attendance }
-            .associateBy { (it.code.ifBlank { it.name }).lowercase() }.values.toList()
+        val att = parts.flatMap { it.attendance }.preferExactCounts()
         val slots = parts.flatMap { it.slots }
             .distinctBy { "${it.day}-${it.startMin}-${it.subject.lowercase()}" }
         val marks = parts.flatMap { it.marks }
@@ -138,7 +149,7 @@ object AutoSync {
 
     fun sectionCount(step: Step, r: ParseResult): Int = when (step.label) {
         "Profile" -> if (r.profile != null && !r.profile.isEmpty) 1 else 0
-        "Attendance" -> r.attendance.size
+        "Attendance" -> r.attendance.count { it.exactCounts }
         "Timetable" -> r.slots.size
         "Marks" -> r.marks.size
         "Result" -> r.results.size
@@ -396,7 +407,9 @@ object CuimsParser {
                 name = name.replace(Regex("""(?i)\b(present|absent|total|attended|held|percentage|attendance|leaves)\b"""), " ")
                     .replace(Regex("""\s+"""), " ").trim()
                 if (isSubjectLikeName(name) && total > 0 && attended in 0..total) {
-                    att += ParsedAttendance(name, code, attended, total, pctF)
+                    val wholeCounts = frac.groupValues[1].toDouble() == attended.toDouble() &&
+                        frac.groupValues[2].toDouble() == total.toDouble()
+                    att += ParsedAttendance(name, code, attended, total, pctF, exactCounts = wholeCounts)
                     continue
                 } else filtered++
             } else if (frac != null && !examWords) {
@@ -420,8 +433,8 @@ object CuimsParser {
                     var name = line.replace(code, " ").replace(Regex("""\d+(?:\.\d+)?\s*%"""), " ")
                         .replace(Regex("""[-–|•·]"""), " ").replace(Regex("""\s+"""), " ").trim()
                     if (isSubjectLikeName(name)) {
-                        att += ParsedAttendance(name, code, pctOnly.toInt(), 100, pctOnly)
-                        warn += "$name: sirf percentage mila, attended/total nahi — 100 me se dikhaya hai, asal numbers ke liye Attendance page sync karo"
+                        att += ParsedAttendance(name, code, pctOnly.toInt(), 100, pctOnly, exactCounts = false)
+                        warn += "$name: CUIMS showed only a percentage. Exact class counts were not available."
                         continue
                     }
                 }
@@ -471,13 +484,14 @@ object CuimsParser {
                         val calc = attended * 100.0 / total
                         if (pct != null && kotlin.math.abs(calc - pct) > 1.5)
                             warn += "$name: portal % ($pct) attended/total se match nahi karta (${"%.1f".format(calc)}%) — review me check karo"
-                        att += ParsedAttendance(name, code, attended, total, pct)
+                        att += ParsedAttendance(name, code, attended, total, pct,
+                            exactCounts = pct == null || kotlin.math.abs(calc - pct) <= 1.5)
                     }
                 }
             }
         }
         // dedupe attendance by code/name keeping last
-        val attDedup = att.associateBy { (it.code.ifBlank { it.name }).lowercase() }.values.toList()
+        val attDedup = att.preferExactCounts()
         val resDedup = resultRows.associateBy {
             "${it.semester}-${(it.code.ifBlank { it.subject }).lowercase()}" }.values.toList()
         val prof = parseProfile(text).takeIf { !it.isEmpty }
@@ -564,8 +578,7 @@ object CuimsParser {
             }
             val structured = parse(sb.toString())
             val fromText = parse(obj.optString("text"))
-            val att = (structured.attendance + fromText.attendance)
-                .associateBy { (it.code.ifBlank { it.name }).lowercase() }.values.toList()
+            val att = (fromText.attendance + structured.attendance).preferExactCounts()
             val slots = (structured.slots + fromText.slots)
                 .distinctBy { "${it.day}-${it.startMin}-${it.subject.lowercase()}" }
             val marks = (structured.marks + fromText.marks)

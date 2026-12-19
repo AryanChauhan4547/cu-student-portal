@@ -319,11 +319,11 @@ fun SubjectDetailScreen(vm: AppViewModel, subjectId: Long, back: () -> Unit) {
             Spacer(Modifier.height(12.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 val today = LocalDate.now().toString()
-                Button(onClick = { vm.mark(s.id, today, "P"); vm.toast("Present marked") },
+                Button(onClick = { vm.mark(s.id, today, "P") },
                     Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = Palette.Green)) { Text("Present") }
-                Button(onClick = { vm.mark(s.id, today, "A"); vm.toast("Absent marked") },
+                Button(onClick = { vm.mark(s.id, today, "A") },
                     Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = Palette.Red)) { Text("Absent") }
-                OutlinedButton(onClick = { vm.mark(s.id, today, "C"); vm.toast("Cancelled marked") },
+                OutlinedButton(onClick = { vm.mark(s.id, today, "C") },
                     Modifier.weight(1f)) { Text("Cancelled") }
             }
         }

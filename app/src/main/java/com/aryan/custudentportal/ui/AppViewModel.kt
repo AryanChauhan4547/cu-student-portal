@@ -66,9 +66,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         toast("All local data cleared")
     }
 
-    fun importParsed(r: ParseResult, replace: Boolean, source: String, onDone: (Int) -> Unit = {}) =
+    fun importParsed(r: ParseResult, origin: ImportSource, onDone: (Int) -> Unit = {}) =
         viewModelScope.launch {
-            val n = repo.importParsed(r, replace, source)
+            val n = repo.importParsed(r, origin)
             // Profile auto-fill: only empty fields, never overwrite user-edited.
             val cur = profile.value
             val p = r.profile
@@ -79,7 +79,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             ) else cur.copy(loggedIn = true)
             if (n > 0 || (p != null && !p.isEmpty)) {
                 prefs.save(filled)
-                toast("Sync ho gaya: ${r.attendance.size} subjects, ${r.slots.size} classes, " +
+                val attendanceCount = if (origin.verifiedPortal) r.attendance.count { it.exactCounts && it.total >= 0 && it.attended in 0..it.total } else 0
+                toast("Sync ho gaya: $attendanceCount attendance subjects, ${r.slots.size} classes, " +
                     "${r.marks.size} marks, ${r.results.size} results, ${r.moduleItems.size} module items" +
                     if (p != null && !p.isEmpty) ", profile bhar gaya" else "")
             } else {
@@ -88,16 +89,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             onDone(n)
         }
 
-    fun upsertSubject(s: Subject) = viewModelScope.launch { dao.upsertSubject(s) }
+    fun upsertSubject(s: Subject) = viewModelScope.launch {
+        if (!repo.upsertLocalSubject(s)) toast("CUIMS subjects are read-only, and subject codes cannot be duplicated")
+    }
     fun deleteSubject(s: Subject) = viewModelScope.launch {
-        summaries.value.firstOrNull { it.id == s.id }?.let {
-            dao.deleteSubject(Subject(id = it.id, name = it.name, code = it.code))
-        }
+        if (!repo.deleteLocalSubject(s.id)) toast("Official CUIMS subjects are read-only")
     }
     fun upsertSlot(s: Slot) = viewModelScope.launch { dao.upsertSlot(s) }
     fun deleteSlot(s: Slot) = viewModelScope.launch { dao.deleteSlot(s) }
-    fun mark(subjectId: Long, date: String, status: String) = viewModelScope.launch {
-        dao.upsertRecord(AttendanceRecord(subjectId = subjectId, date = date, status = status))
+    // Compatibility until the old controls are replaced by the approved prediction UI.
+    @Deprecated("Actual attendance is read-only")
+    fun mark(@Suppress("UNUSED_PARAMETER") subjectId: Long, @Suppress("UNUSED_PARAMETER") date: String,
+             @Suppress("UNUSED_PARAMETER") status: String) {
+        viewModelScope.launch { toast("Actual attendance is read-only. Refresh from CUIMS to update it.") }
     }
     fun upsertAssessment(a: Assessment) = viewModelScope.launch { dao.upsertAssessment(a) }
     fun deleteAssessment(a: Assessment) = viewModelScope.launch { dao.deleteAssessment(a) }

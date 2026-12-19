@@ -23,6 +23,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.aryan.custudentportal.domain.AutoSync
+import com.aryan.custudentportal.data.ImportSource
 import com.aryan.custudentportal.domain.CuimsOrigin
 import com.aryan.custudentportal.domain.CuimsParser
 import com.aryan.custudentportal.domain.LoginDetect
@@ -97,7 +98,7 @@ fun CuimsSyncScreen(vm: AppViewModel, back: () -> Unit, autoStart: Boolean = fal
     var result by remember { mutableStateOf<ParseResult?>(null) }
     var pasteText by remember { mutableStateOf("") }
     var showPaste by remember { mutableStateOf(false) }
-    var replace by remember { mutableStateOf(false) }
+    var reviewOrigin by remember { mutableStateOf(ImportSource.PASTED_TEXT) }
     val profile by vm.profile.collectAsState()
     val scope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
@@ -122,7 +123,11 @@ fun CuimsSyncScreen(vm: AppViewModel, back: () -> Unit, autoStart: Boolean = fal
 
     fun extractNow() {
         val wv = webView
-        if (wv == null) { vm.toast("Portal abhi load ho raha hai"); guidedBusy = false; return }
+        if (wv == null || !portalLoggedIn || CuimsOrigin.host(wv.url) == null) {
+            vm.toast("Confirm CUIMS sign-in before importing")
+            guidedBusy = false
+            return
+        }
         loading = true
         wv.evaluatePortalJavascript(CuimsParser.EXTRACT_JS) { raw ->
             scope.launch {
@@ -138,7 +143,8 @@ fun CuimsSyncScreen(vm: AppViewModel, back: () -> Unit, autoStart: Boolean = fal
                 if (parsed.isEmpty) {
                     diag = parsed
                 } else {
-                    result = parsed
+                    reviewOrigin = ImportSource.CUIMS_REVIEWED
+                    result = parsed.copy(attendance = parsed.attendance.filter { it.exactCounts })
                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                 }
             }
@@ -286,7 +292,7 @@ fun CuimsSyncScreen(vm: AppViewModel, back: () -> Unit, autoStart: Boolean = fal
                     diag = merged.copy(pageType = "dashboard")
                 } else {
                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                    vm.importParsed(merged, replace, "cuims-autosync") { go("home") }
+                    vm.importParsed(merged, ImportSource.CUIMS_AUTO) { go("home") }
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 autoRunning = false
@@ -605,9 +611,13 @@ fun CuimsSyncScreen(vm: AppViewModel, back: () -> Unit, autoStart: Boolean = fal
             OutlinedButton(onClick = {
                 scope.launch {
                     val parsed = withContext(Dispatchers.Default) { CuimsParser.parse(pasteText) }
-                    if (parsed.attendance.isEmpty() && parsed.slots.isEmpty() && parsed.marks.isEmpty())
-                        vm.toast("Paste me data nahi mila — attendance table copy karke dekho")
-                    else result = parsed
+                    val localData = parsed.copy(attendance = emptyList())
+                    if (localData.isEmpty)
+                        vm.toast("Official attendance can only be refreshed from CUIMS.")
+                    else {
+                        reviewOrigin = ImportSource.PASTED_TEXT
+                        result = localData
+                    }
                 }
             }, Modifier.fillMaxWidth().padding(horizontal = 16.dp)) { Text("Parse & review") }
         }
@@ -677,15 +687,23 @@ fun CuimsSyncScreen(vm: AppViewModel, back: () -> Unit, autoStart: Boolean = fal
                     }
                     if (r.slots.isNotEmpty()) Text("Timetable: ${r.slots.size} slots import honge", style = MaterialTheme.typography.bodySmall)
                     if (r.marks.isNotEmpty()) Text("Marks: ${r.marks.size} entries import hongi", style = MaterialTheme.typography.bodySmall)
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(replace, { replace = it })
-                        Text("Replace totals (off = merge, totals kabhi kam nahi honge)", style = MaterialTheme.typography.bodySmall)
-                    }
+                    Text(
+                        if (reviewOrigin.verifiedPortal) "Attendance totals match the latest CUIMS records."
+                        else "Pasted text cannot change official attendance.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
                 }
             },
             confirmButton = {
                 Button(onClick = {
-                    vm.importParsed(r, replace, "cuims-webview") { result = null; go("home") }
+                    scope.launch {
+                        val origin = reviewOrigin
+                        if (origin.verifiedPortal && probeSignals()?.let(LoginDetect::isLoggedIn) != true) {
+                            vm.toast("CUIMS session could not be verified. Nothing was imported.")
+                            return@launch
+                        }
+                        vm.importParsed(r, origin) { result = null; go("home") }
+                    }
                 }) { Text("Confirm import") }
             },
             dismissButton = { TextButton(onClick = { result = null }) { Text("Cancel") } })

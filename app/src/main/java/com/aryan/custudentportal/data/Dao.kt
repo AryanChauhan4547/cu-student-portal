@@ -7,16 +7,19 @@ import kotlinx.coroutines.flow.Flow
 interface PortalDao {
     @Query("""
         SELECT s.id, s.name, s.code, s.credits, s.teacher, s.leaves, s.targetOverride,
-          s.baseAttended + COALESCE(SUM(CASE WHEN r.status='P' THEN 1 ELSE 0 END),0) AS attended,
-          s.baseTotal + COALESCE(SUM(CASE WHEN r.status IN ('P','A') THEN 1 ELSE 0 END),0) AS total,
+          CASE WHEN s.source = '$OFFICIAL_ATTENDANCE_SOURCE' THEN s.baseAttended ELSE 0 END AS attended,
+          CASE WHEN s.source = '$OFFICIAL_ATTENDANCE_SOURCE' THEN s.baseTotal ELSE 0 END AS total,
           s.source, s.updatedAt
-        FROM subjects s LEFT JOIN attendance_records r ON r.subjectId = s.id
-        GROUP BY s.id ORDER BY s.name COLLATE NOCASE
+        FROM subjects s
+        ORDER BY s.name COLLATE NOCASE
     """)
     fun subjectSummaries(): Flow<List<SubjectSummary>>
 
     @Query("SELECT * FROM subjects ORDER BY name COLLATE NOCASE")
     fun subjects(): Flow<List<Subject>>
+
+    @Query("SELECT * FROM subjects WHERE id = :id")
+    suspend fun subjectById(id: Long): Subject?
 
     @Query("SELECT * FROM subjects WHERE code = :code AND code != '' LIMIT 1")
     suspend fun subjectByCode(code: String): Subject?
@@ -24,6 +27,10 @@ interface PortalDao {
     @Query("SELECT * FROM subjects WHERE name = :name COLLATE NOCASE LIMIT 1")
     suspend fun subjectByName(name: String): Subject?
 
+    @Query("SELECT * FROM subjects WHERE code = :code LIMIT 1")
+    suspend fun subjectByStoredCode(code: String): Subject?
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE) suspend fun insertSubjectIfMissing(s: Subject): Long
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun upsertSubject(s: Subject): Long
     @Update suspend fun updateSubject(s: Subject)
     @Delete suspend fun deleteSubject(s: Subject)
