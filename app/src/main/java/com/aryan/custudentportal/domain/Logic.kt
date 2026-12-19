@@ -127,6 +127,16 @@ object AutoSync {
         "Syllabus" to "syllabus")
     fun progressText(step: Step): String = "${step.label} sync ho raha hai…"
 
+    internal fun mergeProfiles(profiles: List<ParsedProfile>): ParsedProfile? {
+        val profile = ParsedProfile(
+            name = profiles.firstNotNullOfOrNull { it.name.takeIf(String::isNotBlank) }.orEmpty(),
+            course = profiles.firstNotNullOfOrNull { it.course.takeIf(String::isNotBlank) }.orEmpty(),
+            section = profiles.firstNotNullOfOrNull { it.section.takeIf(String::isNotBlank) }.orEmpty(),
+            mentor = profiles.firstNotNullOfOrNull { it.mentor.takeIf(String::isNotBlank) }.orEmpty()
+        )
+        return profile.takeUnless { it.isEmpty }
+    }
+
     /** Merge per-section extracts into one review; skipped sections become notes. */
     fun merge(parts: List<ParseResult>, notes: List<String>): ParseResult {
         val att = parts.flatMap { it.attendance }.preferExactCounts()
@@ -136,7 +146,7 @@ object AutoSync {
             .distinctBy { "${it.subject.lowercase()}-${it.exam}-${it.marks}/${it.maxMarks}" }
         val results = parts.flatMap { it.results }
             .associateBy { "${it.semester}-${(it.code.ifBlank { it.subject }).lowercase()}" }.values.toList()
-        val prof = parts.mapNotNull { it.profile }.firstOrNull { !it.isEmpty }
+        val prof = mergeProfiles(parts.mapNotNull { it.profile })
         val mods = parts.flatMap { it.moduleItems }
             .distinctBy { "${it.kind}-${it.title.lowercase()}-${it.date}" }
         return ParseResult(
@@ -150,6 +160,33 @@ object AutoSync {
                 Triple(it.subjectCode.ifBlank { it.subjectName }.lowercase(), it.date, it.sessionKey)
             }.values.mapNotNull { it.distinctBy { event -> event.status }.singleOrNull() }
         )
+    }
+
+    /** Context from visible page headings and title, never from sidebar labels. */
+    fun identifiesSection(step: Step, r: ParseResult): Boolean {
+        val aliases = if (step.label == "Result") step.keywords + listOf("mark sheet", "transcript")
+            else step.keywords
+        val labels = listOf(r.pageTitle) + r.headings
+        return aliases.any { alias ->
+            val word = Regex("""(?i)(?<![a-z])${Regex.escape(alias)}(?![a-z])""")
+            labels.any { word.containsMatchIn(it) }
+        } || step.label == "Result" && labels.any {
+            Regex("""(?i)\bresults\b""").containsMatchIn(it)
+        }
+    }
+
+    fun missingFields(step: Step, r: ParseResult): List<String> = when (step.label) {
+        "Profile" -> buildList {
+            if (r.profile?.name.isNullOrBlank()) add("name")
+            if (r.profile?.course.isNullOrBlank()) add("course")
+            if (r.profile?.section.isNullOrBlank()) add("section")
+            if (r.profile?.mentor.isNullOrBlank()) add("mentor")
+        }
+        "Result" -> buildList {
+            if (r.results.isEmpty()) add("result rows")
+            if (r.reportedCgpa == null) add("CGPA")
+        }
+        else -> if (sectionCount(step, r) > 0) emptyList() else listOf(step.label)
     }
 
     fun sectionCount(step: Step, r: ParseResult): Int = when (step.label) {
@@ -221,7 +258,9 @@ object CuimsParser {
         fun find(vararg labels: String): String {
             for (label in labels) {
                 // "Label: value" / "Label - value" on one line; stop at next label.
-                val m = Regex("""(?i)\b$label\s*[:\-]\s*([^\n|]{2,80})""").find(text) ?: continue
+                val boundary = if (label == "name" || label == "full name") """(?:^|[|•])\h*""" else """\b"""
+                val m = Regex("""(?im)$boundary$label\h*[:\-]\h*([^\n|]{2,80})""")
+                    .find(text) ?: continue
                 var v = clean(m.groupValues[1])
                 v = v.replace(Regex("""(?i)\b(section|course|program|programme|mentor|uid|semester|batch|roll)\s*:.*$"""), "").trim()
                 if (v.length >= 2 && !junkRe.containsMatchIn(v)) return v
@@ -238,7 +277,7 @@ object CuimsParser {
             return ""
         }
         return ParsedProfile(
-            name = find("student name", "name"),
+            name = find("student name", "full name", "name"),
             course = find("program name", "programme", "program", "course name", "course"),
             section = find("section"),
             mentor = find("mentor name", "class mentor", "faculty mentor", "mentor")
@@ -529,11 +568,17 @@ object CuimsParser {
     var out={source:'cuims-webview',exported_at:new Date().toISOString(),page_title:document.title,url:location.href,tables:[],blocks:[],headings:[]};
     var tables=document.querySelectorAll('table');
     out.tables_found=tables.length;
+    function shown(el){
+      var css=getComputedStyle(el);
+      return el.getClientRects().length>0 && css.visibility==='visible' && css.display!=='none';
+    }
     for(var i=0;i<tables.length && out.tables.length<12;i++){
+      if(!shown(tables[i]))continue;
       var rows=[];var trs=tables[i].querySelectorAll('tr');
       for(var j=0;j<trs.length && rows.length<200;j++){
+        if(!shown(trs[j]))continue;
         var cells=[];var tds=trs[j].querySelectorAll('th,td');
-        for(var k=0;k<tds.length;k++){cells.push((tds[k].innerText||'').replace(/\s+/g,' ').trim());}
+        for(var k=0;k<tds.length;k++){if(!shown(tds[k]))continue;cells.push((tds[k].innerText||'').replace(/\s+/g,' ').trim());}
         if(cells.some(function(c){return c.length>0;}))rows.push(cells);
       }
       if(rows.length>0)out.tables.push(rows);
@@ -543,7 +588,7 @@ object CuimsParser {
     var els=document.querySelectorAll('div,li,section,article,tr');
     for(var i=0;i<els.length && out.blocks.length<300;i++){
       var el=els[i];
-      if(el.querySelectorAll('div,li,section,article').length>4)continue;
+      if(!shown(el)||el.querySelectorAll('div,li,section,article').length>4)continue;
       var t=(el.innerText||'').replace(/\s+/g,' ').trim();
       if(t.length<8||t.length>220)continue;
       if(!/\d/.test(t))continue;
@@ -552,6 +597,7 @@ object CuimsParser {
     }
     var hs=document.querySelectorAll('h1,h2,h3,h4,[class*=title],[class*=heading]');
     for(var i=0;i<hs.length && out.headings.length<8;i++){
+      if(!shown(hs[i]))continue;
       var h=(hs[i].innerText||'').replace(/\s+/g,' ').trim();
       if(h.length>=3&&h.length<=80&&out.headings.indexOf(h)<0)out.headings.push(h);
     }
@@ -577,6 +623,7 @@ object CuimsParser {
             val obj = org.json.JSONObject(json)
             if (obj.has("error")) return ParseResult(warnings = listOf("Extractor error: " + obj.optString("error")))
             val sb = StringBuilder()
+            val profileCellText = StringBuilder()
             var rowsFound = 0
             val tables = obj.optJSONArray("tables")
             val locationLabel = (obj.optString("page_title") + " " + obj.optString("url")).lowercase()
@@ -596,6 +643,11 @@ object CuimsParser {
                     rowsFound++
                     val parts = (0 until cells.length()).map { cells.optString(it) }
                     sb.append(parts.joinToString("  ")).append('\n')
+                    // Preserve adjacent label/value cells that the flattened text loses.
+                    if (parts.size == 2 && parts[0].isNotBlank() && parts[1].isNotBlank()) {
+                        profileCellText.append(parts[0].trim().trimEnd(':')).append(": ")
+                            .append(parts[1]).append('\n')
+                    }
                 }
             }
             val blocks = obj.optJSONArray("blocks")
@@ -642,7 +694,9 @@ object CuimsParser {
                 .distinctBy { "${it.kind}-${it.title.lowercase()}-${it.date}" }
             val resRows = (structured.results + fromText.results)
                 .associateBy { "${it.semester}-${(it.code.ifBlank { it.subject }).lowercase()}" }.values.toList()
-            val prof = listOfNotNull(structured.profile, fromText.profile).firstOrNull { !it.isEmpty }
+            val prof = AutoSync.mergeProfiles(
+                listOfNotNull(fromText.profile, parseProfile(profileCellText.toString()), structured.profile)
+            )
             val isResultPage = listOf("result", "transcript", "mark sheet", "marksheet", "grade sheet")
                 .any { it in pageHay }
             val recentCgpa = if (CuimsOrigin.host(obj.optString("url")) != null) {

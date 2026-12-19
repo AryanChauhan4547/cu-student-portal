@@ -13,10 +13,14 @@ import androidx.compose.ui.test.captureToImage
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
 import com.aryan.custudentportal.ui.*
 import com.aryan.custudentportal.data.*
 import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -38,6 +42,15 @@ class ScreenshotTest {
 
     private fun vm(): AppViewModel =
         AppViewModel(ApplicationProvider.getApplicationContext<Application>())
+
+    @Test fun resultsButtonsRequestFocusedSync() {
+        val viewModel = vm()
+        val routes = mutableListOf<String>()
+        compose.setContent { CuTheme(dark = true) { ResultScreen(viewModel) { routes += it } } }
+        compose.onNodeWithContentDescription("Sync").performClick()
+        compose.onNodeWithText("Sync from CUIMS").performClick()
+        compose.runOnIdle { assertEquals(listOf("resultsync", "resultsync"), routes) }
+    }
 
     private fun shot(name: String, content: @Composable () -> Unit) {
         compose.mainClock.autoAdvance = false

@@ -636,15 +636,23 @@ fun ResultScreen(vm: AppViewModel, go: (String) -> Unit) {
                 Pill(if (sem == 0) "Sem 0" else "Sem $sem", Palette.BrandRedBright)
                 Spacer(Modifier.weight(1f))
                 IconButton(onClick = { adding = true }) { Icon(Icons.Filled.Add, "Add result") }
-                IconButton(onClick = { go("sync") }) { Icon(Icons.Outlined.Refresh, "Sync") }
+                IconButton(onClick = { go("resultsync") }) { Icon(Icons.Outlined.Refresh, "Sync") }
+            }
+        }
+        if (semResults.isEmpty() && officialCgpa != null) {
+            item {
+                PortalCard(Modifier.fillMaxWidth()) {
+                    Text("CUIMS reported CGPA", style = MaterialTheme.typography.labelMedium)
+                    Text(String.format("%.2f", officialCgpa), style = MaterialTheme.typography.headlineMedium)
+                }
             }
         }
         if (semResults.isEmpty()) {
             item {
                 Spacer(Modifier.height(40.dp))
                 EmptyState("No Semester Results Yet",
-                    "Results will appear here once published by your university.\n\n• Semester-wise grades & SGPA\n• CGPA progression over semesters\n• Pull down / sync to check for updates",
-                    "Sync from CUIMS") { go("sync") }
+                    "No result rows are saved yet. Sync checks for records CUIMS makes available.\n\n• Semester-wise grades & SGPA\n• CUIMS reported CGPA when available\n• Tap Sync to check for updates",
+                    "Sync from CUIMS") { go("resultsync") }
             }
         } else {
             item {
@@ -664,7 +672,7 @@ fun ResultScreen(vm: AppViewModel, go: (String) -> Unit) {
                     val bySem = results.groupBy { it.semester }.toSortedMap()
                     if (bySem.size > 1) {
                         Spacer(Modifier.height(16.dp))
-                        Text("CGPA progression", style = MaterialTheme.typography.labelLarge)
+                        Text("Semester grade averages", style = MaterialTheme.typography.labelLarge)
                         Spacer(Modifier.height(8.dp))
                         Row(Modifier.fillMaxWidth().height(90.dp), horizontalArrangement = Arrangement.spacedBy(12.dp),
                             verticalAlignment = Alignment.Bottom) {

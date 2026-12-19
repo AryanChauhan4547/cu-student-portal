@@ -27,3 +27,19 @@ CAPTCHA answer, cookies, or session files.
 This is a debug build. If Android refuses to update an existing installation
 because the signatures do not match, do not uninstall the existing app just to
 install the test build; that could lose saved data.
+
+## Verify each Results and Home field
+
+Once signed in, tap **Result → Sync from CUIMS**. With a valid session, only
+the app's sync progress should appear, never a browser. If CUIMS requires
+sign-in, complete its official prompt inside the app. The app should return
+to Result and preserve cached records. Compare result rows and the explicitly
+reported CGPA separately; one can be available without the other.
+
+Run **Home → Your Subjects → Auto Sync**, then check each section's screen:
+name, course, section, mentor, attendance totals and dated history, timetable,
+marks, syllabus, result rows, CGPA, date sheet and notices. A partial sync does
+not count as success for any missing field. Compare with the data actually
+shown by CUIMS for the same student; record 'not checked' or 'not available'
+instead of treating a blank as a pass. Reopen the app and confirm imported data
+is still displayed. Record only outcomes and redacted examples.

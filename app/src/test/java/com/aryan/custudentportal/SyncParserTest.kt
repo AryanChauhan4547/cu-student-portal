@@ -136,6 +136,49 @@ class SyncParserTest {
         assertEquals("Test Student", r.profile?.name)
     }
 
+    @Test fun profileUsesAdjacentCellsAndCombinesSeparatePortalPages() {
+        val dashboard = CuimsParser.parseExtractorJson(
+            """{"url":"https://students.cuchd.in/dashboard","tables":[[["Student Name","Test Student"],["Section","26MCC-101"]]]}"""
+        )
+        val detail = CuimsParser.parseExtractorJson(
+            """{"url":"https://students.cuchd.in/profile","tables":[[["Program Name","Example Degree"],["Mentor Name","Dr. Example"]]]}"""
+        )
+        assertEquals(ParsedProfile("Test Student", "Example Degree", "26MCC-101", "Dr. Example"),
+            AutoSync.merge(listOf(dashboard, detail), emptyList()).profile)
+        assertNull(AutoSync.merge(listOf(ParseResult()), emptyList()).profile)
+    }
+
+    @Test fun mentorNameCannotBecomeStudentName() {
+        val onlyMentor = CuimsParser.parseProfile("Mentor Name: Dr. Example")
+        assertEquals("", CuimsParser.parseProfile("Mentor Full Name: Dr. Example").name)
+        assertEquals("", onlyMentor.name)
+        assertEquals("Dr. Example", onlyMentor.mentor)
+        val both = CuimsParser.parseProfile("Mentor Name: Dr. Example\nName: Test Student")
+        assertEquals("Test Student", both.name)
+        assertEquals("Dr. Example", both.mentor)
+    }
+
+    @Test fun sectionIdentityUsesVisiblePageContextNotUnrelatedHeadings() {
+        val result = AutoSync.steps.first { it.label == "Result" }
+        val unrelated = ParseResult(pageTitle = "Dashboard", headings = listOf("Student Profile"))
+        assertFalse(AutoSync.identifiesSection(result, unrelated))
+        assertTrue(AutoSync.identifiesSection(result, unrelated.copy(headings = listOf("Semester Results"))))
+        assertTrue(AutoSync.identifiesSection(result, unrelated.copy(pageTitle = "Consolidated Mark Sheet")))
+    }
+
+    @Test fun portalCgpaCanArriveWithoutResultRows() {
+        val parsed = CuimsParser.parseExtractorJson(
+            """{"url":"https://students.cuchd.in/result","page_title":"Result","tables":[[["CGPA","8.45"]]]}"""
+        )
+        assertEquals(8.45, parsed.reportedCgpa ?: -1.0, 0.0)
+        assertTrue(parsed.results.isEmpty())
+        val step = AutoSync.steps.first { it.label == "Result" }
+        assertEquals(listOf("result rows"), AutoSync.missingFields(step, parsed))
+        val profile = AutoSync.steps.first { it.label == "Profile" }
+        assertEquals(listOf("name", "course", "section"), AutoSync.missingFields(profile,
+            ParseResult(profile = ParsedProfile(mentor = "Dr. Example"))))
+    }
+
     @Test fun autoSyncSequenceAndMerge() {
         assertEquals(listOf("Profile", "Attendance", "Attendance History", "Timetable", "Marks", "Syllabus", "Result",
                 "Date Sheet", "Notices", "Messages", "Fees", "Leaves", "Hostel & Mess"),

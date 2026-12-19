@@ -96,8 +96,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             // Profile auto-fill: only empty fields, never overwrite user-edited.
             val cur = profile.value
             val p = r.profile
+            // A prior generic Name match could save Mentor Name as the student.
+            // Replace that specific collision only with newly verified portal data.
+            val wrongName = origin.verifiedPortal && p?.name?.isNotBlank() == true &&
+                cur.name.isNotBlank() && sequenceOf(cur.mentor, p?.mentor.orEmpty())
+                    .any { it.isNotBlank() && cur.name.equals(it, ignoreCase = true) }
             val filled = if (p != null) cur.copy(
-                name = cur.name.ifBlank { p.name }, course = cur.course.ifBlank { p.course },
+                name = if (wrongName) p.name else cur.name.ifBlank { p.name },
+                course = cur.course.ifBlank { p.course },
                 section = cur.section.ifBlank { p.section }, mentor = cur.mentor.ifBlank { p.mentor },
                 loggedIn = true
             ) else cur.copy(loggedIn = true)

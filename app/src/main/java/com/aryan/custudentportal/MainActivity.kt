@@ -98,12 +98,13 @@ fun AppRoot(vm: AppViewModel) {
 
     val localLanding = if (storedProfile?.loggedIn == true) "home" else "login"
     val current = route ?: localLanding
+    val isSync = current in setOf("sync", "autosync", "resultsync")
     val sec = security
     val showPinSetup = current == "home" && storedProfile?.loggedIn == true &&
         sec != null && !sec.setupPrompted && !sec.pinEnabled
     // Keep sign-in, lock and PIN setup screens out of screenshots.
     val secureScreen = locked != false || showPinSetup || current == "login" ||
-        current == "sync" || current == "autosync" || sec?.screenshotBlockAll == true
+        isSync || sec?.screenshotBlockAll == true
     LaunchedEffect(secureScreen) {
         val window = activity?.window ?: return@LaunchedEffect
         if (secureScreen) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
@@ -187,13 +188,17 @@ fun AppRoot(vm: AppViewModel) {
     )
     val isTab = tabs.any { it.route == current }
     BackHandler(enabled = !isTab && current != "login") {
-        route = if (current == "sync" || current == "autosync") localLanding else "home"
+        route = when {
+            current == "resultsync" -> "result"
+            isSync -> localLanding
+            else -> "home"
+        }
     }
 
     Scaffold(
         snackbarHost = { SnackbarHost(snackbar) },
         bottomBar = {
-            if (current != "login" && current != "sync" && current != "autosync") {
+            if (current != "login" && !isSync) {
                 Surface(color = MaterialTheme.colorScheme.surface, tonalElevation = 2.dp) {
                     Row(
                         Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 12.dp, vertical = 10.dp),
@@ -238,6 +243,8 @@ fun AppRoot(vm: AppViewModel) {
                     r == "result" -> ResultScreen(vm) { route = it }
                     r == "sync" -> CuimsSyncScreen(vm, back = { route = localLanding }) { route = it }
                     r == "autosync" -> CuimsSyncScreen(vm, back = { route = localLanding }, autoStart = true) { route = it }
+                    r == "resultsync" -> CuimsSyncScreen(vm, back = { route = "result" },
+                        autoStart = true, resultsOnly = true) { route = "result" }
                     r == "prediction" -> PredictionScreen(vm) { route = "home" }
                     r == "subjects" -> SubjectsScreen(vm, back = { route = "home" }) { route = it }
                     r.startsWith("subject:") -> SubjectDetailScreen(vm, r.removePrefix("subject:").toLongOrNull() ?: 0) { route = "home" }
