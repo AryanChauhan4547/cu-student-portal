@@ -27,6 +27,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.aryan.custudentportal.domain.AutoSync
 import com.aryan.custudentportal.data.ImportSource
+import com.aryan.custudentportal.data.PortalSyncReceipt
 import com.aryan.custudentportal.domain.CuimsOrigin
 import com.aryan.custudentportal.domain.CuimsParser
 import com.aryan.custudentportal.domain.LoginDetect
@@ -35,10 +36,21 @@ import com.aryan.custudentportal.domain.UidAutofill
 import kotlinx.coroutines.delay
 import androidx.compose.foundation.background
 import androidx.compose.ui.graphics.Color
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+
+/** A committed Room write may outlive a cancelled screen. Do not reopen that screen or announce a stale receipt. */
+internal suspend fun finishVisibleImport(
+    save: suspend () -> PortalSyncReceipt?, deliver: (PortalSyncReceipt) -> Unit
+) {
+    val receipt = save() ?: return
+    currentCoroutineContext().ensureActive()
+    deliver(receipt)
+}
 
 /**
  * CUIMS sync: official portal inside WebView. The user enters UID/password/captcha
@@ -216,7 +228,7 @@ fun CuimsSyncScreen(vm: AppViewModel, back: () -> Unit, autoStart: Boolean = fal
     // Auto Sync sequence state
     var autoRunning by remember { mutableStateOf(false) }
     var autoStep by remember { mutableStateOf("") }
-    var autoDone by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var autoRead by remember { mutableStateOf<Set<String>>(emptySet()) }
     var autoUnavailable by remember { mutableStateOf<Set<String>>(emptySet()) }
     var autoArmed by remember { mutableStateOf(autoStart || !vm.profile.value.loggedIn) }
     var officialChallenge by remember { mutableStateOf(false) }
@@ -406,7 +418,7 @@ fun CuimsSyncScreen(vm: AppViewModel, back: () -> Unit, autoStart: Boolean = fal
         autoArmed = false
         autoTriggered = true
         autoRunning = true
-        autoDone = emptySet()
+        autoRead = emptySet()
         autoUnavailable = emptySet()
         diag = null
         autoJob = scope.launch {
@@ -428,7 +440,7 @@ fun CuimsSyncScreen(vm: AppViewModel, back: () -> Unit, autoStart: Boolean = fal
                         }
                         if (!clicked) {
                             if (history && parts.any { it.attendanceHistory.isNotEmpty() }) {
-                                autoDone += step.label
+                                autoRead += step.label
                             } else {
                                 notes += "${step.label}: portal menu me link nahi mila, skip kiya"
                                 autoUnavailable += step.label
@@ -455,7 +467,7 @@ fun CuimsSyncScreen(vm: AppViewModel, back: () -> Unit, autoStart: Boolean = fal
                         autoUnavailable += step.label
                         notes += "${step.label}: missing ${missing.joinToString()}"
                     } else {
-                        autoDone += step.label
+                        autoRead += step.label
                     }
                 }
                 val confirmed = probeSignals()?.let(LoginDetect::isLoggedIn) == true
@@ -464,8 +476,6 @@ fun CuimsSyncScreen(vm: AppViewModel, back: () -> Unit, autoStart: Boolean = fal
                     notes += "Final CUIMS page could not be verified; only data verified while reading was kept."
                 }
                 val merged = AutoSync.merge(parts, notes)
-                autoRunning = false
-                autoStep = ""
                 if (merged.isEmpty) {
                     // Sirf total fail par dialog — warna koi review screen nahi.
                     if (resultsOnly) {
@@ -474,22 +484,22 @@ fun CuimsSyncScreen(vm: AppViewModel, back: () -> Unit, autoStart: Boolean = fal
                     } else diag = merged.copy(pageType = "dashboard")
                 } else {
                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                    vm.importParsed(merged, ImportSource.CUIMS_AUTO) {
+                    autoStep = "Saving records…"
+                    finishVisibleImport({ vm.saveParsed(merged, ImportSource.CUIMS_AUTO) }) { receipt ->
+                        val storage = if (receipt.profileStoreUnavailable) " Profile and CGPA storage unavailable." else ""
                         if (resultsOnly) {
-                            val missing = AutoSync.missingFields(steps.last(), merged)
-                            if (missing.isNotEmpty()) vm.toast("CUIMS did not return: " + missing.joinToString())
-                        }
-                        if (!resultsOnly && autoUnavailable.isNotEmpty()) {
-                            vm.toast("Sync incomplete: " + autoUnavailable.joinToString())
+                            val missing = receipt.incompleteParts(steps.last(), merged)
+                            if (missing.isNotEmpty()) vm.toast("Result sync incomplete. Not fully saved: " + missing.joinToString() + storage)
+                        } else if (receipt.savedAnything) {
+                            val incomplete = steps.filter { receipt.incompleteParts(it, merged).isNotEmpty() }
+                            if (incomplete.isNotEmpty()) vm.toast("Sync incomplete: " + incomplete.joinToString { it.label } + storage)
                         }
                         go(if (resultsOnly) "result" else "home")
                     }
                 }
-            } catch (e: kotlinx.coroutines.CancellationException) {
+            } finally {
                 autoRunning = false
                 autoStep = ""
-                vm.toast("Auto Sync band kar diya")
-                throw e
             }
         }
     }
@@ -853,21 +863,24 @@ fun CuimsSyncScreen(vm: AppViewModel, back: () -> Unit, autoStart: Boolean = fal
                             style = MaterialTheme.typography.titleMedium, color = Color.White)
                         Spacer(Modifier.height(12.dp))
                         steps.forEach { step ->
-                            val done = step.label in autoDone
+                            val read = step.label in autoRead
                             val unavailable = step.label in autoUnavailable
-                            val active = !unavailable && autoStep.startsWith(step.label)
+                            val active = !read && !unavailable && autoStep.startsWith(step.label)
                             Row(verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier.fillMaxWidth(0.7f).padding(vertical = 3.dp)) {
-                                if (done) Icon(Icons.Outlined.CheckCircle, null,
-                                    tint = Palette.Green, modifier = Modifier.size(20.dp))
+                                if (read) Icon(Icons.Outlined.CheckCircle, null,
+                                    tint = Color(0xFFBDBDBD), modifier = Modifier.size(20.dp))
                                 else if (active) CircularProgressIndicator(
                                     color = Palette.BrandRedBright, modifier = Modifier.size(20.dp),
                                     strokeWidth = 2.dp)
                                 else Icon(Icons.Outlined.RadioButtonUnchecked, null,
                                     tint = Color(0xFF666666), modifier = Modifier.size(20.dp))
                                 Spacer(Modifier.width(10.dp))
-                                Text(if (unavailable) "${step.label} · incomplete" else step.label,
-                                    color = if (done || active) Color.White else Color(0xFF888888),
+                                Text(when {
+                                    read -> "${step.label} · read"
+                                    unavailable -> "${step.label} · not fully read"
+                                    else -> step.label
+                                }, color = if (read || active) Color.White else Color(0xFF888888),
                                     style = MaterialTheme.typography.bodyMedium)
                             }
                         }
@@ -987,10 +1000,10 @@ fun CuimsSyncScreen(vm: AppViewModel, back: () -> Unit, autoStart: Boolean = fal
                             Text("${a.attended}/${a.total}", style = MaterialTheme.typography.labelLarge)
                         }
                     }
-                    if (r.slots.isNotEmpty()) Text("Timetable: ${r.slots.size} slots import honge", style = MaterialTheme.typography.bodySmall)
-                    if (r.marks.isNotEmpty()) Text("Marks: ${r.marks.size} entries import hongi", style = MaterialTheme.typography.bodySmall)
+                    if (r.slots.isNotEmpty()) Text("Timetable: ${r.slots.size} classes found", style = MaterialTheme.typography.bodySmall)
+                    if (r.marks.isNotEmpty()) Text("Marks: ${r.marks.size} entries found", style = MaterialTheme.typography.bodySmall)
                     Text(
-                        if (reviewOrigin.verifiedPortal) "Attendance totals match the latest CUIMS records."
+                        if (reviewOrigin.verifiedPortal) "Only matched CUIMS records can update official attendance."
                         else "Pasted text cannot change official attendance.",
                         style = MaterialTheme.typography.bodySmall
                     )
@@ -1004,7 +1017,7 @@ fun CuimsSyncScreen(vm: AppViewModel, back: () -> Unit, autoStart: Boolean = fal
                             vm.toast("CUIMS session could not be verified. Nothing was imported.")
                             return@launch
                         }
-                        vm.importParsed(r, origin) { result = null; go("home") }
+                        finishVisibleImport({ vm.saveParsed(r, origin) }) { result = null; go("home") }
                     }
                 }) { Text("Confirm import") }
             },

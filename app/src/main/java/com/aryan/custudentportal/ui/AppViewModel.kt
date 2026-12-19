@@ -6,6 +6,9 @@ import androidx.lifecycle.viewModelScope
 import com.aryan.custudentportal.data.*
 import com.aryan.custudentportal.domain.ParseResult
 import com.aryan.custudentportal.security.*
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -88,36 +91,44 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         toast("All local data cleared")
     }
 
-    fun importParsed(r: ParseResult, origin: ImportSource, onDone: (Int) -> Unit = {}) =
-        viewModelScope.launch {
-            val n = repo.importParsed(r, origin)
-            val cgpa = r.reportedCgpa?.takeIf { origin.verifiedPortal && it in 0.0..10.0 }
-            if (cgpa != null) prefs.saveOfficialCgpa(cgpa)
-            // Profile auto-fill: only empty fields, never overwrite user-edited.
-            val cur = profile.value
-            val p = r.profile
-            // A prior generic Name match could save Mentor Name as the student.
-            // Replace that specific collision only with newly verified portal data.
-            val wrongName = origin.verifiedPortal && p?.name?.isNotBlank() == true &&
-                cur.name.isNotBlank() && sequenceOf(cur.mentor, p?.mentor.orEmpty())
-                    .any { it.isNotBlank() && cur.name.equals(it, ignoreCase = true) }
-            val filled = if (p != null) cur.copy(
-                name = if (wrongName) p.name else cur.name.ifBlank { p.name },
-                course = cur.course.ifBlank { p.course },
-                section = cur.section.ifBlank { p.section }, mentor = cur.mentor.ifBlank { p.mentor },
-                loggedIn = true
-            ) else cur.copy(loggedIn = true)
-            if (n > 0 || (p != null && !p.isEmpty) || cgpa != null) {
-                prefs.save(filled)
-                val attendanceCount = if (origin.verifiedPortal) r.attendance.count { it.exactCounts && it.total >= 0 && it.attended in 0..it.total } else 0
-                toast("Sync ho gaya: $attendanceCount attendance subjects, ${r.slots.size} classes, " +
-                    "${r.marks.size} marks, ${r.results.size} results, ${r.moduleItems.size} module items" +
-                    if (p != null && !p.isEmpty) ", profile bhar gaya" else "")
-            } else {
-                toast("Kuch import nahi hua — data wala page khol kar phir Sync dabao")
-            }
-            onDone(n)
+    fun importParsed(r: ParseResult, origin: ImportSource, onDone: (PortalSyncReceipt) -> Unit = {}) =
+        viewModelScope.launch { saveParsed(r, origin)?.let(onDone) }
+
+    /** The caller owns the save; a UI route must not be reopened by a detached completion callback. */
+    suspend fun saveParsed(r: ParseResult, origin: ImportSource): PortalSyncReceipt? {
+        val rows = try {
+            repo.importParsedRows(r, origin)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            toast("Records could not be saved. Previous records were kept.")
+            return null
         }
+        val receipt = try {
+            prefs.commitImportFields(r.profile, r.reportedCgpa, rows, origin)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: java.io.IOException) {
+            // Room already committed. Don't turn that into a zero-row result or pretend prefs succeeded.
+            PortalSyncReceipt(rows, profileStoreUnavailable = true)
+        }
+        currentCoroutineContext().ensureActive()
+        val details = buildList {
+            if (rows.attendance > 0) add("${rows.attendance} attendance subjects")
+            if (rows.history > 0) add("${rows.history} dated attendance entries")
+            if (rows.timetable > 0) add("${rows.timetable} classes")
+            if (rows.marks > 0) add("${rows.marks} marks")
+            if (rows.results > 0) add("${rows.results} result rows")
+            val moduleCount = rows.modulesByKind.values.sum()
+            if (moduleCount > 0) add("$moduleCount module entries")
+            if (receipt.profileFields.isNotEmpty()) add("${receipt.profileFields.size} profile fields confirmed")
+            if (receipt.reportedCgpaSaved) add("CUIMS CGPA")
+        }
+        val report = if (details.isEmpty()) "Nothing new was saved. Existing data was kept."
+            else "Saved from import: " + details.joinToString()
+        toast(report + if (receipt.profileStoreUnavailable) " Profile and CGPA storage unavailable." else "")
+        return receipt
+    }
 
     fun upsertSubject(s: Subject) = viewModelScope.launch {
         if (!repo.upsertLocalSubject(s)) toast("CUIMS subjects are read-only, and subject codes cannot be duplicated")

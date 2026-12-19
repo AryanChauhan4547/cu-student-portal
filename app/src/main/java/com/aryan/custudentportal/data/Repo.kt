@@ -6,6 +6,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import androidx.room.withTransaction
 import com.aryan.custudentportal.domain.CuimsParser
 import com.aryan.custudentportal.domain.ParseResult
+import com.aryan.custudentportal.domain.ParsedProfile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -49,6 +50,42 @@ class Prefs(private val context: Context) {
             p[booleanPreferencesKey("loggedIn")] ?: false
         )
     }
+    /** Merge only the fields in this observation against the latest persisted values,
+     * not a possibly unloaded or stale ViewModel snapshot. Other local settings stay unchanged. */
+    suspend fun commitImportFields(
+        observed: ParsedProfile?, reportedCgpa: Double?, rows: SavedImportRows, origin: ImportSource
+    ): PortalSyncReceipt {
+        val cgpa = reportedCgpa?.takeIf { origin.verifiedPortal && it in 0.0..10.0 }
+        val name = stringPreferencesKey("name")
+        val course = stringPreferencesKey("course")
+        val section = stringPreferencesKey("section")
+        val mentor = stringPreferencesKey("mentor")
+        val after = context.ds.edit { values ->
+            if (observed != null) {
+                val currentName = values[name].orEmpty()
+                // Repair only the prior mentor-as-student collision, and only from a verified portal.
+                val wrongName = origin.verifiedPortal && observed.name.isNotBlank() && currentName.isNotBlank() &&
+                    listOf(values[mentor].orEmpty(), observed.mentor).any {
+                        it.isNotBlank() && currentName.equals(it, ignoreCase = true)
+                    }
+                fun fill(key: Preferences.Key<String>, value: String, replace: Boolean = false) {
+                    if (value.isNotBlank() && (values[key].isNullOrBlank() || replace)) values[key] = value
+                }
+                fill(name, observed.name, wrongName)
+                fill(course, observed.course)
+                fill(section, observed.section)
+                fill(mentor, observed.mentor)
+            }
+            if (cgpa != null) values[officialCgpaKey] = cgpa
+            val fields = confirmedProfileFields(observed, Profile(name = values[name].orEmpty(),
+                course = values[course].orEmpty(), section = values[section].orEmpty(), mentor = values[mentor].orEmpty()))
+            if (rows.total > 0 || fields.isNotEmpty() || cgpa != null) values[booleanPreferencesKey("loggedIn")] = true
+        }
+        val confirmed = confirmedProfileFields(observed, Profile(name = after[name].orEmpty(),
+            course = after[course].orEmpty(), section = after[section].orEmpty(), mentor = after[mentor].orEmpty()))
+        return PortalSyncReceipt(rows, confirmed, cgpa != null && after[officialCgpaKey] == cgpa)
+    }
+
     suspend fun save(p: Profile) = context.ds.edit {
         it[stringPreferencesKey("name")] = p.name; it[stringPreferencesKey("section")] = p.section
         it[stringPreferencesKey("course")] = p.course; it[stringPreferencesKey("mentor")] = p.mentor
@@ -166,9 +203,10 @@ class Repo(private val db: PortalDb) {
     }
 
     /** Only verified portal reads update attendance. Both upward and downward corrections are exact. */
-    suspend fun importParsed(r: ParseResult, origin: ImportSource): Int =
+    suspend fun importParsed(r: ParseResult, origin: ImportSource): Int = importParsedRows(r, origin).total
+
+    suspend fun importParsedRows(r: ParseResult, origin: ImportSource): SavedImportRows =
         withContext(Dispatchers.IO) {
-            var count = 0
             val source = origin.tag
             // Preflight the complete verified batch, before an attendance or
             // marks row can give an ambiguous stored name its first code.
@@ -181,6 +219,12 @@ class Repo(private val db: PortalDb) {
                 if (name.isBlank() || code.isBlank()) null else (row.semester to name) to code
             }.groupBy({ it.first }, { it.second }).mapValues { (_, codes) -> codes.toSet() }
             db.withTransaction {
+                val attendance = mutableSetOf<Long>()
+                var history = 0
+                val timetable = mutableSetOf<Triple<Int, Int, Long>>()
+                val marks = mutableSetOf<Pair<Long, String>>()
+                val results = mutableSetOf<Long>()
+                val modules = mutableMapOf<String, MutableSet<Long>>()
                 val startingResults = r.results.map { it.semester }.distinct()
                     .associateWith { dao.resultsForSemester(it) }
                 for (a in r.attendance.takeIf { origin.verifiedPortal }.orEmpty()) {
@@ -194,16 +238,15 @@ class Repo(private val db: PortalDb) {
                         if (name.isBlank()) continue
                         val inserted = dao.insertSubjectIfMissing(Subject(name = name, code = code,
                             baseAttended = a.attended, baseTotal = a.total, source = OFFICIAL_ATTENDANCE_SOURCE))
-                        if (inserted <= 0) continue
+                        if (inserted > 0) attendance += inserted
                     } else {
                         val updated = dao.updateSubject(existing.copy(
                             name = name.ifBlank { existing.name },
                             code = existing.code.ifBlank { code },
                             baseAttended = a.attended, baseTotal = a.total, source = OFFICIAL_ATTENDANCE_SOURCE,
                             updatedAt = System.currentTimeMillis()))
-                        if (updated != 1) continue
+                        if (updated == 1) attendance += existing.id
                     }
-                    count++
                 }
                 if (origin.verifiedPortal && r.attendanceHistory.isNotEmpty()) {
                     val dated = mutableListOf<OfficialAttendanceEvent>()
@@ -222,22 +265,22 @@ class Repo(private val db: PortalDb) {
                         .values.mapNotNull { it.distinctBy { event -> event.status }.singleOrNull() }
                     if (confirmed.isNotEmpty()) {
                         dao.saveOfficialAttendanceHistory(confirmed)
-                        count += confirmed.size
+                        history = confirmed.size
                     }
                 }
                 for (s in r.slots) {
                     val sid = subjectIdFor(s.subject, "", source) ?: continue
-                    dao.upsertSlot(Slot(subjectId = sid, dayOfWeek = s.day, startMin = s.startMin, endMin = s.endMin,
+                    val written = dao.upsertSlot(Slot(subjectId = sid, dayOfWeek = s.day, startMin = s.startMin, endMin = s.endMin,
                         room = s.room, teacher = s.teacher, groupName = s.group, type = s.type,
                         source = if (origin.verifiedPortal) "cuims-timetable" else source))
-                    count++
+                    if (written > 0) timetable += Triple(s.day, s.startMin, sid)
                 }
                 for (m in r.marks) {
                     val sid = subjectIdFor(m.subject, m.code, source,
                         promoteCode = permitsPromotion(m.subject, m.code)) ?: continue
-                    dao.upsertAssessment(Assessment(subjectId = sid, name = m.exam, marks = m.marks,
+                    val written = dao.upsertAssessment(Assessment(subjectId = sid, name = m.exam, marks = m.marks,
                         maxMarks = m.maxMarks, source = source))
-                    count++
+                    if (written > 0) marks += sid to m.exam
                 }
                 for (res in r.results) {
                     val name = res.subject.trim()
@@ -267,26 +310,31 @@ class Repo(private val db: PortalDb) {
                             sameName.any { it.code.isNotBlank() }) continue
                         sameName.singleOrNull()
                     }
-                    dao.upsertResult(SemesterResult(
+                    val written = dao.upsertResult(SemesterResult(
                         id = existing?.id ?: 0, semester = res.semester, subjectName = name,
                         code = existing?.code?.takeIf { it.isNotBlank() } ?: code,
                         grade = res.grade, gradePoint = res.gradePoint,
                         credits = res.credits, source = source))
-                    count++
+                    if (written > 0) results += written
                 }
                 for (mi in r.moduleItems) {
                     val existing = dao.moduleByKindTitleDate(mi.kind, mi.title, mi.date)
                     if (existing?.source == "cuims-course-plan" && !origin.verifiedPortal) continue
                     val moduleSource = if (origin.verifiedPortal && mi.kind == "syllabus") "cuims-course-plan" else source
-                    dao.upsertModuleItem(ModuleItem(
+                    val written = dao.upsertModuleItem(ModuleItem(
                         id = existing?.id ?: 0, kind = mi.kind, title = mi.title, body = mi.body,
                         date = mi.date, amount = mi.amount, source = moduleSource))
-                    count++
+                    if (written > 0) modules.getOrPut(mi.kind) { mutableSetOf() }.add(written)
                 }
+                // REPLACE can return a new positive row ID for the same unique key.
+                // A later observation may replace the first; count surviving identities, not writes.
+                val receipt = SavedImportRows(attendance.size, history, timetable.size, marks.size, results.size,
+                    modules.mapValues { (_, ids) -> ids.size })
+                val count = receipt.total
                 if (count > 0) dao.insertSyncLog(SyncLog(source = source,
                     detail = "Imported $count records", count = count))
+                receipt
             }
-            count
         }
 
 

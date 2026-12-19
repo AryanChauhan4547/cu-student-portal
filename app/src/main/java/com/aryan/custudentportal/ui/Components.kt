@@ -200,6 +200,9 @@ fun EmptyState(title: String, body: String, action: String? = null, onAction: ((
     }
 }
 
+internal fun tableImportLabel(at: Long?): String =
+    if (at == null || at <= 0L) "no table import yet" else "last table import ${relativeTime(at)}"
+
 fun relativeTime(at: Long): String {
     if (at == 0L) return "never synced"
     val diff = System.currentTimeMillis() - at
