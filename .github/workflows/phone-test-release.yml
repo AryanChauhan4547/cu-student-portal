@@ -14,11 +14,11 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           ref: '9a3f532ae05806582359be18f703fdbed2da7b29'
           persist-credentials: false
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
@@ -26,8 +26,23 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          sdkmanager 'platforms;android-36' 'build-tools;36.0.0'
-          bash ./gradlew --no-daemon assembleDebug testDebugUnitTest
+          command -v gh >/dev/null
+          tools="$RUNNER_TEMP/cu-sdk-parts"
+          export ANDROID_HOME="$RUNNER_TEMP/cu-android-sdk"
+          export ANDROID_SDK_ROOT="$ANDROID_HOME"
+          mkdir -p "$tools/platform" "$tools/build" "$ANDROID_HOME/platforms/android-36" "$ANDROID_HOME/build-tools/36.0.0"
+          curl --fail --silent --show-error --location --retry 2 https://dl.google.com/android/repository/platform-36_r02.zip -o "$tools/platform.zip"
+          curl --fail --silent --show-error --location --retry 2 https://dl.google.com/android/repository/build-tools_r36_linux.zip -o "$tools/build.zip"
+          printf '%s  %s\n' 37607369a28c5b640b3a7998868d45898ebcb777565a0e85f9acf36f29631d2e "$tools/platform.zip" | sha256sum -c -
+          printf '%s  %s\n' 5d9ac77fb6ff43d9da518a337b4fcf8f9097113df531d99ccefe80ef7ce8250b "$tools/build.zip" | sha256sum -c -
+          unzip -q "$tools/platform.zip" -d "$tools/platform"
+          unzip -q "$tools/build.zip" -d "$tools/build"
+          platform_jar=$(find "$tools/platform" -name android.jar -print -quit)
+          build_apksigner=$(find "$tools/build" -name apksigner -print -quit)
+          test -n "$platform_jar" && test -n "$build_apksigner"
+          cp -a "$(dirname "$platform_jar")"/. "$ANDROID_HOME/platforms/android-36/"
+          cp -a "$(dirname "$build_apksigner")"/. "$ANDROID_HOME/build-tools/36.0.0/"
+          bash ./gradlew --no-daemon --max-workers=4 assembleDebug testDebugUnitTest
           mkdir -p release-output
           cp app/build/outputs/apk/debug/app-debug.apk release-output/CU-Student-Portal-v1.6-phone-test.apk
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --min-sdk-version 29 release-output/CU-Student-Portal-v1.6-phone-test.apk
