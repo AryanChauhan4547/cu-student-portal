@@ -19,9 +19,11 @@ import com.aryan.custudentportal.ui.CuTheme
 import com.aryan.custudentportal.ui.ResultScreen
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.abs
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -56,6 +58,8 @@ class ResultScreenSemanticTest {
         }
         Locale.setDefault(previousLocale)
     }
+
+    private fun center(text: String) = compose.onNodeWithText(text).fetchSemanticsNode().boundsInRoot.center
 
     private fun showScreen(): AppViewModel {
         val vm = AppViewModel(app)
@@ -96,15 +100,25 @@ class ResultScreenSemanticTest {
         compose.onNodeWithText("7.50").assertIsDisplayed()
         compose.onNodeWithText("CGPA").assertIsDisplayed()
         compose.onNodeWithText("8.47").assertIsDisplayed()
+        // Check displayed values are under their actual labels, not merely both present.
+        val sgpaX = center("SGPA").x
+        val cgpaX = center("CGPA").x
+        assertTrue("Semester average is not under SGPA", abs(center("7.50").x - sgpaX) < abs(center("7.50").x - cgpaX))
+        assertTrue("Official value is not under CGPA", abs(center("8.47").x - cgpaX) < abs(center("8.47").x - sgpaX))
         compose.onNodeWithText("Earlier Semester").assertDoesNotExist()
         val visibleResults = vm.results.value.filter { it.semester == 4 }
         val list = compose.onNode(hasScrollToIndexAction())
         list.performScrollToIndex(2 + visibleResults.indexOfFirst { it.code == "DM-101" })
         compose.onNodeWithText("DM-101 · 3 Credits").assertIsDisplayed()
         compose.onNodeWithText("A").assertIsDisplayed()
-        list.performScrollToIndex(2 + visibleResults.indexOfFirst { it.code == "DM-102" })
         compose.onNodeWithText("DM-102 · 3 Credits").assertIsDisplayed()
         compose.onNodeWithText("B").assertIsDisplayed()
+        // Both rows are in one viewport, so compare coordinates without scrolling
+        // between measurements. Presence alone cannot detect swapped grades.
+        val firstY = center("DM-101 · 3 Credits").y
+        val secondY = center("DM-102 · 3 Credits").y
+        assertTrue("A is not paired with DM-101", abs(center("A").y - firstY) < abs(center("A").y - secondY))
+        assertTrue("B is not paired with DM-102", abs(center("B").y - secondY) < abs(center("B").y - firstY))
     }
 
     @Test fun rowsWithoutReportedCgpaDisplayUnavailableInsteadOfCalculatingCgpa() {
@@ -119,6 +133,8 @@ class ResultScreenSemanticTest {
         compose.onNodeWithText("9.00").assertIsDisplayed()
         compose.onNodeWithText("CGPA").assertIsDisplayed()
         compose.onNodeWithText("—").assertIsDisplayed()
+        assertTrue("Unavailable value is not under CGPA",
+            abs(center("—").x - center("CGPA").x) < abs(center("—").x - center("SGPA").x))
         assertEquals(null, vm.officialCgpa.value)
     }
 
