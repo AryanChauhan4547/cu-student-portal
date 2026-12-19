@@ -144,6 +144,24 @@ class ReportedResultMetadataTest {
         }
     }
 
+    @Test fun blankGradeIsDisclosedEvenWhenItsCourseCodeIsMissingAndOtherResultsAreComplete() {
+        val noCode = listOf(listOf("Semester 3"), listOf("Subject","Credits","Grade","Grade Point"),
+            listOf("Network Design","3","B","6"), listOf("Synthetic Systems","3","",""), listOf("Total","6","",""))
+        val emptyCode = listOf(listOf("Semester 3"), listOf("Code","Subject","Credits","Grade","Grade Point"),
+            listOf("NET-301","Network Design","3","B","6"), listOf("","Synthetic Systems","3","",""))
+        for (table in listOf(noCode,emptyCode)) {
+            val data = page(table,text = "Overall CGPA: 8.35")
+            val receipt = PortalSyncReceipt(SavedImportRows(results=1),reportedCgpaSaved=true)
+            assertEquals(listOf("Network Design"),data.results.map { it.subject })
+            assertEquals(setOf(ResultEvidence.GRADE_MISSING),data.resultGaps)
+            assertEquals(listOf(ResultEvidence.GRADE_MISSING),receipt.incompleteParts(step,data))
+        }
+        val footerOnly = page(listOf(listOf("Semester 3"),listOf("Subject","Credits","Grade","Grade Point"),
+            listOf("Network Design","3","B","6"),listOf("Total Quality Management","3","A","8"),listOf("Grand Total","6","","")))
+        assertTrue(footerOnly.resultGaps.isEmpty())
+        assertEquals(listOf("Network Design","Total Quality Management"),footerOnly.results.map { it.subject })
+    }
+
     @Test fun onlyComputesWeightedSemesterAverageWhenEveryContributingWeightIsReported() {
         assertNull(ResultEvidence.weightedAverage(emptyList()))
         assertNull(ResultEvidence.weightedAverage(listOf(0 to 0.0)))

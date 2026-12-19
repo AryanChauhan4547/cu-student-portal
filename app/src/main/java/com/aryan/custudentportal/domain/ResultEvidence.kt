@@ -7,6 +7,7 @@ object ResultEvidence {
     val terms = 1..12
     const val TERM_MISSING = "semester not reported"
     const val ROW_UNCLEAR = "result columns unclear"
+    const val GRADE_MISSING = "grade not reported"
     const val CONFLICT = "conflicting result rows"
 
     private val compoundCode = Regex("""(?i)(\d{2}[a-z]{2,6}|[a-z]{2,7})\s*[-–]\s*(\d{2,4}[a-z]?)""")
@@ -99,7 +100,7 @@ internal class ReportedGradeReader(private val pageTerm: Int? = null) {
     private val scalarHeaders = listOf("grade point acquired","credit hours","credit units","course title","course name","subject name","paper title","paper name","subject code","course code","paper code","letter grade","grade obtained","grade points","grade point","points","credits","credit","semester","grade","subject","course","term","code","sem","gp","cr")
     private val courseToken = """(?:\d{2}[A-Za-z]{2,6}|[A-Za-z]{2,7})\s*[-–]\s*\d{2,4}[A-Za-z]?"""
     private val declaredCode = Regex("""(?i)(?=.{2,32}$)(?=.*[a-z])(?=.*\d)[a-z0-9 –-]+""")
-    private val footer = Regex("""(?i)^(?:grand\s+total|total|sgpa|cgpa|average|remarks?|summary|semester\s+average)\b.*""")
+    private val footer = Regex("""(?i)^(?:(?:grand\s+)?total(?:\s+credits?)?|sgpa|cgpa|average|remarks?|summary|semester\s+average)(?:\s*[:=]\s*|\s+)?(?:\d+(?:\.\d+)?)?\s*:?$""")
     private val letterToken = """(?:AB|O|[A-F][+-]?|P|S|U|W|I)"""
     private fun flatHeader(text: String): List<String>? {
         var left = text.lowercase().trim()
@@ -172,9 +173,13 @@ internal class ReportedGradeReader(private val pageTerm: Int? = null) {
         }
         val letter = cells.getOrNull(h.letter)?.trim()?.let { gradeCell.matchEntire(it)?.groupValues?.get(1)?.uppercase() }
         if (letter == null) {
-            if (codePresent || (h.code == null && plausibleName && cells.size == h.width &&
-                    cells.getOrNull(h.letter)?.isNotBlank() == true)) {
-                gaps += ResultEvidence.ROW_UNCLEAR; return true
+            // The subject can be reported before its grade is posted. Do not
+            // count the rest of the page as a complete result refresh.
+            // A blank code cell in a declared table does not make the subject disappear.
+            if (!footer.matches(name) && (codePresent || (plausibleName && cells.size == h.width))) {
+                gaps += if (cells.size == h.width && cells.getOrNull(h.letter).isNullOrBlank())
+                    ResultEvidence.GRADE_MISSING else ResultEvidence.ROW_UNCLEAR
+                return true
             }
             return false
         }
