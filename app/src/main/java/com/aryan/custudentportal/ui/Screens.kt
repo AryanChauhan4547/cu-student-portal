@@ -39,9 +39,12 @@ import androidx.compose.ui.unit.sp
 import com.aryan.custudentportal.data.*
 import com.aryan.custudentportal.domain.ResultEvidence
 import com.aryan.custudentportal.domain.Logic
+import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
+import java.time.format.TextStyle
+import java.util.Locale
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -276,13 +279,23 @@ fun SubjectCard(
 // ---------- TIMETABLE ----------
 @Composable
 fun TimetableScreen(vm: AppViewModel, go: (String) -> Unit) {
+    TimetableScreen(vm, null, go)
+}
+
+@Composable
+internal fun TimetableScreen(vm: AppViewModel, todayOverride: LocalDate?, go: (String) -> Unit) {
     val slots by vm.slots.collectAsState()
     val summaries by vm.summaries.collectAsState()
     val lastSync by vm.lastSync.collectAsState()
-    val today = LocalDate.now()
+    val today = todayOverride ?: LocalDate.now()
     var day by remember { mutableIntStateOf(today.dayOfWeek.value.coerceAtMost(6)) }
     val dayNames = listOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat")
     val daySlots = slots.filter { it.dayOfWeek == day }.sortedBy { it.startMin }
+    val isToday = day == today.dayOfWeek.value
+    // Slots are recurring weekdays, not evidence of a specific date.
+    // The existing Sunday fallback displays Saturday without claiming it is today.
+    val dayHeading = if (isToday) "Today, ${today.format(DateTimeFormatter.ofPattern("MMMM d"))}"
+        else DayOfWeek.of(day).getDisplayName(TextStyle.FULL, Locale.getDefault())
     var editing by remember { mutableStateOf<Slot?>(null) }
     var adding by remember { mutableStateOf(false) }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -290,9 +303,11 @@ fun TimetableScreen(vm: AppViewModel, go: (String) -> Unit) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Outlined.CalendarMonth, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.width(8.dp))
-                Text("Today, ${today.format(DateTimeFormatter.ofPattern("MMMM d"))}",
-                    style = MaterialTheme.typography.titleLarge)
-                Spacer(Modifier.width(10.dp)); Pill("TODAY", Palette.Green)
+                Text(dayHeading, style = MaterialTheme.typography.titleLarge)
+                if (isToday) {
+                    Spacer(Modifier.width(10.dp))
+                    Pill("TODAY", Palette.Green)
+                }
                 Spacer(Modifier.weight(1f))
                 IconButton(onClick = { adding = true }) { Icon(Icons.Filled.Add, "Add class") }
             }
