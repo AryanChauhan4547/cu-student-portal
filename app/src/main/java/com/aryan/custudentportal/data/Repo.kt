@@ -23,6 +23,15 @@ data class Profile(
 )
 
 class Prefs(private val context: Context) {
+    private val cuimsHostKey = stringPreferencesKey("preferredCuimsHost")
+    val preferredCuimsHost: Flow<String> = context.ds.data.map { p ->
+        if (p[cuimsHostKey] == "uims.cuchd.in") "uims.cuchd.in" else "students.cuchd.in"
+    }
+    suspend fun saveCuimsHost(host: String) {
+        if (host != "uims.cuchd.in" && host != "students.cuchd.in") return
+        context.ds.edit { it[cuimsHostKey] = host }
+    }
+
     val profile: Flow<Profile> = context.ds.data.map { p ->
         Profile(
             p[stringPreferencesKey("name")] ?: "", p[stringPreferencesKey("section")] ?: "",

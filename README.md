@@ -16,10 +16,11 @@ and a digital ID reference card. Everything in one app, always available offline
 
 ## Features
 
-- **Login-first, official portal** — "Login with CUIMS" opens the official
-  CUIMS page (`uims.cuchd.in` / `students.cuchd.in`) inside the app. You enter
-  your UID, password and captcha **on the official page**; the app never reads,
-  stores or transmits your password.
+- **Official CUIMS sign-in, inside the app** — The approved HTTPS sign-in
+  pages (`students.cuchd.in` and `uims.cuchd.in`) open in CU Student Portal,
+  not in a separate browser. The app reuses an existing session for as long as
+  CUIMS accepts it. If you need to sign in again, enter your password and
+  complete any CAPTCHA that CUIMS presents on the official page.
 - **Sync with review** — after login, open your Attendance / Timetable / Marks
   page in the portal and tap "Sync my data from this page". The app reads the
   visible tables (read-only), shows a review screen, and imports only after you
@@ -59,11 +60,12 @@ and a digital ID reference card. Everything in one app, always available offline
 
 ## How login & sync work
 
-1. Open the app → Login screen → tap **Login with CUIMS**.
-2. The **official CUIMS portal** opens inside the app. If you saved your UID
-   on the login screen, it is filled in and the NEXT step is taken for you, so
-   you land directly on the password + captcha step. Enter those there,
-   exactly as you would in a browser. (v1.4)
+1. To connect for the first time, open CUIMS from the app's sign-in screen.
+   The **official CUIMS portal** opens inside the app, without launching a
+   separate browser.
+2. If your current CUIMS session is still valid, you do not need to sign in
+   again. Otherwise, follow the university's sign-in steps and complete a
+   CAPTCHA only if the university page asks for one.
 3. **Auto Sync (v1.5, login detection fixed v1.6):** as soon as login succeeds, the app automatically
    syncs Profile → Attendance → Timetable → Marks → Syllabus → Result →
    Date Sheet → Notices → Messages → Fees → Leaves → Hostel & Mess behind a
@@ -72,18 +74,18 @@ and a digital ID reference card. Everything in one app, always available offline
    found are skipped with a note. Dashboard survey/document rows are strictly
    filtered and never imported as subjects. Re-run anytime with the
    **Auto Sync** button on Home.
-4. From then on the app works fully offline from its local database.
-   Re-sync whenever you want fresh numbers; if the portal session expires,
-   just log in again in the app.
+4. Previously imported records stay available offline from the local database,
+   even if the CUIMS session expires in the meantime. Reconnect inside the app
+   when you next want to sync fresh records.
 
 ## Privacy & security
 
-- **Your password is never handled by this app.** It is typed into the
-  official CUIMS page and goes directly to the university. The app does not
-  read, store, autofill or transmit password fields, does not solve captcha,
-  and does not automate login.
-- **No server, no account, no analytics, no ads.** All academic data lives in
-  a local database on your phone. Nothing is uploaded anywhere.
+- **CU Student Portal does not store your CUIMS password.** The official
+  university page handles password entry and submission. The app does not read
+  or autofill the password or solve the university CAPTCHA.
+- **No app backend, analytics, or ads.** Academic records are stored in a
+  local database. Android system backup is currently enabled and may restore
+  app data after reinstall; manually exported backup files are separate.
 - Sync is read-only and user-initiated: it reads the tables visible on the
   portal page you opened, and nothing is imported without your review.
 - The only network destination the app opens is the official portal domain

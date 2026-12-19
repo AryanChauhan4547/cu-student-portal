@@ -57,7 +57,7 @@ private data class Tab(val route: String, val label: String, val icon: ImageVect
 
 @Composable
 fun AppRoot(vm: AppViewModel) {
-    val profile by vm.profile.collectAsState()
+    val storedProfile by vm.storedProfile.collectAsState()
     val security by vm.security.collectAsState()
     val context = LocalContext.current
     val activity = context as? android.app.Activity
@@ -96,27 +96,27 @@ fun AppRoot(vm: AppViewModel) {
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    val current = route ?: if (profile.loggedIn) "home" else "login"
-    // Screenshot block: lock + login/sync always, whole app if user enabled it.
-    val secureScreen = locked == true || current == "login" || current == "sync" || current == "autosync" ||
-        (security?.screenshotBlockAll == true)
+    val localLanding = if (storedProfile?.loggedIn == true) "home" else "login"
+    val current = route ?: localLanding
+    val sec = security
+    val showPinSetup = current == "home" && storedProfile?.loggedIn == true &&
+        sec != null && !sec.setupPrompted && !sec.pinEnabled
+    // Keep sign-in, lock and PIN setup screens out of screenshots.
+    val secureScreen = locked != false || showPinSetup || current == "login" ||
+        current == "sync" || current == "autosync" || sec?.screenshotBlockAll == true
     LaunchedEffect(secureScreen) {
         val window = activity?.window ?: return@LaunchedEffect
         if (secureScreen) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
     }
 
-    LaunchedEffect(profile.loggedIn, route) {
-        if (route == null) route = if (profile.loggedIn) "home" else "login"
-    }
     LaunchedEffect(message) {
         message?.let { snackbar.showSnackbar(it); vm.clearToast() }
     }
 
-    val sec = security
     when {
         rooted -> { RootBlockedScreen(); return }
-        sec == null || locked == null -> {
+        sec == null || locked == null || storedProfile == null -> {
             Box(Modifier.fillMaxSize().background(Palette.Ink), contentAlignment = Alignment.Center) { CuLogo() }
             return
         }
@@ -170,7 +170,7 @@ fun AppRoot(vm: AppViewModel) {
             )
             return
         }
-        profile.loggedIn && !sec.setupPrompted && !sec.pinEnabled -> {
+        showPinSetup -> {
             PinSetupScreen(
                 onSetPin = { pin -> vm.setPin(pin) },
                 onSkip = { vm.markSetupPrompted() }
@@ -186,7 +186,9 @@ fun AppRoot(vm: AppViewModel) {
         Tab("result", "Result", Icons.Outlined.BarChart)
     )
     val isTab = tabs.any { it.route == current }
-    BackHandler(enabled = !isTab && current != "login") { route = "home" }
+    BackHandler(enabled = !isTab && current != "login") {
+        route = if (current == "sync" || current == "autosync") localLanding else "home"
+    }
 
     Scaffold(
         snackbarHost = { SnackbarHost(snackbar) },
@@ -234,8 +236,8 @@ fun AppRoot(vm: AppViewModel) {
                     r == "timetable" -> TimetableScreen(vm) { route = it }
                     r == "marks" -> MarksScreen(vm) { route = it }
                     r == "result" -> ResultScreen(vm) { route = it }
-                    r == "sync" -> CuimsSyncScreen(vm, back = { route = if (profile.loggedIn) "home" else "login" }) { route = it }
-                    r == "autosync" -> CuimsSyncScreen(vm, back = { route = if (profile.loggedIn) "home" else "login" }, autoStart = true) { route = it }
+                    r == "sync" -> CuimsSyncScreen(vm, back = { route = localLanding }) { route = it }
+                    r == "autosync" -> CuimsSyncScreen(vm, back = { route = localLanding }, autoStart = true) { route = it }
                     r == "prediction" -> PredictionScreen(vm) { route = "home" }
                     r == "subjects" -> SubjectsScreen(vm, back = { route = "home" }) { route = it }
                     r.startsWith("subject:") -> SubjectDetailScreen(vm, r.removePrefix("subject:").toLongOrNull() ?: 0) { route = "home" }

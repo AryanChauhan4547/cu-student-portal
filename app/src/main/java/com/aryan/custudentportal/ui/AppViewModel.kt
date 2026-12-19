@@ -23,7 +23,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private fun <T> Flow<T>.state(initial: T): StateFlow<T> =
         distinctUntilChanged().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), initial)
 
-    val profile = prefs.profile.state(Profile())
+    // Local profile readiness is independent of whether the CUIMS web session is valid.
+    val storedProfile: StateFlow<Profile?> = prefs.profile
+        .map<Profile, Profile?> { it }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+    val profile = storedProfile.filterNotNull()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, Profile())
+
+    val preferredCuimsHost: StateFlow<String?> = prefs.preferredCuimsHost
+        .map<String, String?> { it }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    fun savePreferredCuimsHost(host: String) = viewModelScope.launch { prefs.saveCuimsHost(host) }
     /** null while loading — UI shows splash, never data, until security state is known. */
     val security: StateFlow<SecurityState?> =
         secPrefs.state.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)

@@ -48,8 +48,8 @@ class LoginDetectTest {
         )))
     }
 
-    @Test fun passwordDisappearingMeansLoggedIn() {
-        assertTrue(LoginDetect.isLoggedIn(LoginDetect.Signals(
+    @Test fun passwordDisappearingIsNotProofOfLogin() {
+        assertFalse(LoginDetect.isLoggedIn(LoginDetect.Signals(
             hasPasswordField = false,
             url = "https://students.cuchd.in/",
             text = "Welcome",
@@ -57,8 +57,8 @@ class LoginDetectTest {
         )))
     }
 
-    @Test fun contentUrlIsLoggedInLoginUrlIsNot() {
-        assertTrue(LoginDetect.isLoggedIn(LoginDetect.Signals(
+    @Test fun contentUrlAloneIsNotProofOfLogin() {
+        assertFalse(LoginDetect.isLoggedIn(LoginDetect.Signals(
             false, "https://students.cuchd.in/student/attendance", "")))
         assertFalse(LoginDetect.isLoggedIn(LoginDetect.Signals(
             false, "https://students.cuchd.in/login", "")))
@@ -69,5 +69,32 @@ class LoginDetectTest {
     @Test fun menuMarkersCountWhenNotOnUidPage() {
         assertTrue(LoginDetect.isLoggedIn(LoginDetect.Signals(
             false, "https://students.cuchd.in/", "Attendance Timetable Marks Result")))
+    }
+    @Test fun captchaOnAnOfficialPageTakesPriorityOverDashboardLabels() {
+        val challenge = LoginDetect.Signals(
+            false, "https://students.cuchd.in/", "Enter CAPTCHA. Dashboard Attendance Timetable")
+        assertTrue(LoginDetect.requiresSignIn(challenge))
+        assertFalse(LoginDetect.isLoggedIn(challenge))
+        assertFalse(LoginDetect.isUidStep(challenge))
+    }
+
+    @Test fun dashboardTextOnAnUnapprovedOriginIsRejected() {
+        listOf(
+            "http://students.cuchd.in/",
+            "https://students.cuchd.in.invalid/",
+            "https://untrusted@students.cuchd.in/",
+            "https://students.cuchd.in:8443/",
+            "https://students.cuchd.in@untrusted.invalid/",
+            "intent://students.cuchd.in/",
+            "about:blank"
+        ).forEach { url ->
+            assertFalse(url, LoginDetect.isLoggedIn(LoginDetect.Signals(false, url, dashboardText)))
+        }
+    }
+
+    @Test fun bothOfficialHttpsHostsAreAccepted() {
+        listOf("https://uims.cuchd.in/", "https://students.cuchd.in:443/").forEach { url ->
+            assertTrue(url, LoginDetect.isLoggedIn(LoginDetect.Signals(false, url, dashboardText)))
+        }
     }
 }

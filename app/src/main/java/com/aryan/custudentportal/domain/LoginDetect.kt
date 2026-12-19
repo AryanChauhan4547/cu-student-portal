@@ -46,31 +46,25 @@ object LoginDetect {
 })()
 """
 
-    fun isLoggedIn(s: Signals): Boolean {
-        if (s.hasPasswordField) return false
+    fun isUidStep(s: Signals): Boolean {
         val text = s.text.lowercase()
-        // UID entry page: no password field yet, but it is NOT logged in.
-        // Its markers ("enter user id" / registration) must veto weak signals.
-        val onUidPage = text.contains("enter user id") || text.contains("enter userid")
-        if (strongMarkers.any { text.contains(it) }) return true
-        if (onUidPage) return false
-        if (menuMarkers.any { text.contains(it) }) return true
-        if (isPortalContentUrl(s.url)) return true
-        // Password step completed: field was there, now gone, and we are not
-        // back on the UID page -> login went through.
-        if (s.passwordWasPresent) return true
-        return false
+        return !s.hasPasswordField && !isCaptchaStep(text) &&
+            listOf("enter user id", "enter userid", "enter uid").any { it in text }
     }
 
-    /** cuchd.in URL whose path is a real content page, not login/root. */
-    fun isPortalContentUrl(url: String): Boolean {
-        val u = url.lowercase()
-        if (!u.contains("cuchd.in")) return false
-        val path = u.substringAfter("cuchd.in", "").substringBefore("?").substringBefore("#")
-            .trim('/')
-        if (path.isBlank()) return false
-        val loginish = listOf("login", "signin", "sign-in", "auth", "forgot", "register")
-        if (loginish.any { path.contains(it) }) return false
-        return true
+    private fun isCaptchaStep(text: String): Boolean =
+        Regex("""\b(?:captcha|verification code)\b""").containsMatchIn(text)
+
+    fun requiresSignIn(s: Signals): Boolean =
+        s.hasPasswordField || isUidStep(s) || isCaptchaStep(s.text.lowercase())
+
+    fun isLoggedIn(s: Signals): Boolean {
+        if (CuimsOrigin.host(s.url) == null || requiresSignIn(s)) return false
+        val text = s.text.lowercase()
+        // Require positive evidence from the official document. A form disappearing,
+        // a URL path alone, or a single menu label can also occur during sign-in.
+        return Regex("""\blog\s*out\b""").containsMatchIn(text) ||
+            strongMarkers.count { marker -> marker != "logout" && marker != "log out" && marker in text } >= 2 ||
+            ("attendance" in text && ("timetable" in text || "time table" in text))
     }
 }
