@@ -57,7 +57,7 @@ and a digital ID reference card. Everything in one app, always available offline
 ## Download & install
 
 1. Download `CU-Student-Portal-v1.apk` from the
-   [GitHub Release](https://github.com/AryanChauhan4547/cu-student-portal/releases).
+   [GitHub Release](https://github.com/AryanChauhanDev/cu-student-portal/releases).
 2. Open the APK on your phone and allow **Install unknown apps** for your
    browser/file manager when Android asks.
 3. Install and open the app. **Android 10 (API 29) or newer is required.**
