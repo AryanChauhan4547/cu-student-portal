@@ -98,10 +98,11 @@ data class ParseResult(
     /** Candidate rows rejected as non-subject garbage (surveys, notices, documents). */
     val filteredCount: Int = 0,
     /** dashboard | attendance | timetable | marks | unknown */
-    val pageType: String = "unknown"
+    val pageType: String = "unknown",
+    val reportedCgpa: Double? = null
 ) {
     val isEmpty get() = attendance.isEmpty() && slots.isEmpty() && marks.isEmpty() &&
-        results.isEmpty() && moduleItems.isEmpty() && (profile == null || profile.isEmpty)
+        results.isEmpty() && moduleItems.isEmpty() && (profile == null || profile.isEmpty) && reportedCgpa == null
 }
 
 /** Auto Sync sequence: Profile -> Attendance -> Timetable -> Marks -> Result. */
@@ -143,7 +144,8 @@ object AutoSync {
             moduleItems = mods, profile = prof,
             warnings = (notes + parts.flatMap { it.warnings }).distinct(),
             tablesFound = parts.sumOf { it.tablesFound }, rowsFound = parts.sumOf { it.rowsFound },
-            filteredCount = parts.sumOf { it.filteredCount }, pageType = "autosync"
+            filteredCount = parts.sumOf { it.filteredCount }, pageType = "autosync",
+            reportedCgpa = parts.mapNotNull { it.reportedCgpa }.lastOrNull()
         )
     }
 
@@ -152,7 +154,7 @@ object AutoSync {
         "Attendance" -> r.attendance.count { it.exactCounts }
         "Timetable" -> r.slots.size
         "Marks" -> r.marks.size
-        "Result" -> r.results.size
+        "Result" -> r.results.size + if (r.reportedCgpa != null) 1 else 0
         else -> r.moduleItems.count { it.kind == moduleKinds[step.label] }
     }
 }
@@ -556,6 +558,16 @@ object CuimsParser {
 """.trimIndent()
 
     /** Convert extractor JSON (tables + div blocks + text) into ParseResult with diagnostics. */
+    private fun reportedCgpa(text: String, resultPage: Boolean): Double? {
+        val value = """\s*(?:[:=]\s*)?(\d{1,2}(?:\.\d{1,3})?)(?![\d.])"""
+        fun values(label: String) = Regex(label + value, RegexOption.IGNORE_CASE)
+            .findAll(text).mapNotNull { it.groupValues[1].toDoubleOrNull() }
+            .filter { it in 0.0..10.0 }.distinct().toList()
+        val qualified = values("""\b(?:(?:current|overall)\s+CGPA|cumulative\s+(?:CGPA|grade\s+point\s+average))\b""")
+        if (qualified.isNotEmpty()) return qualified.singleOrNull()
+        return if (resultPage) values("""\bCGPA\b""").singleOrNull() else null
+    }
+
     fun parseExtractorJson(json: String): ParseResult {
         return try {
             val obj = org.json.JSONObject(json)
@@ -605,6 +617,11 @@ object CuimsParser {
             val resRows = (structured.results + fromText.results)
                 .associateBy { "${it.semester}-${(it.code.ifBlank { it.subject }).lowercase()}" }.values.toList()
             val prof = listOfNotNull(structured.profile, fromText.profile).firstOrNull { !it.isEmpty }
+            val isResultPage = listOf("result", "transcript", "mark sheet", "marksheet", "grade sheet")
+                .any { it in pageHay }
+            val recentCgpa = if (CuimsOrigin.host(obj.optString("url")) != null) {
+                reportedCgpa(sb.toString() + "\n" + obj.optString("text"), isResultPage)
+            } else null
             ParseResult(
                 att, slots, marks, resRows, allMods, prof,
                 (structured.warnings + fromText.warnings).distinct(),
@@ -617,7 +634,8 @@ object CuimsParser {
                 pageType = detectPageType(
                     obj.optString("page_title"), obj.optString("url"), headings,
                     obj.optString("text"), att.isNotEmpty(), slots.isNotEmpty(), marks.isNotEmpty() || resRows.isNotEmpty()
-                )
+                ),
+                reportedCgpa = recentCgpa
             )
         } catch (e: Exception) {
             ParseResult(warnings = listOf("Data parse nahi hua: ${e.message}"))

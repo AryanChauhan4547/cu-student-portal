@@ -96,13 +96,12 @@ fun HomeScreen(vm: AppViewModel, go: (String) -> Unit) {
     val profile by vm.profile.collectAsState()
     val summaries by vm.summaries.collectAsState()
     val records by vm.records.collectAsState()
-    val results by vm.results.collectAsState()
+    val officialCgpa by vm.officialCgpa.collectAsState()
     val lastSync by vm.lastSync.collectAsState()
     var sort by remember { mutableStateOf("Name") }
     var showSort by remember { mutableStateOf(false) }
     val hour = LocalTime.now().hour
     val greeting = when { hour < 12 -> "Good Morning"; hour < 17 -> "Good Afternoon"; else -> "Good Evening" }
-    val cgpa = Logic.cgpa(results.map { Triple(it.gradePoint, it.credits, it.semester) })
     val sorted = when (sort) {
         "Lowest %" -> summaries.sortedBy { it.percent }
         "Credits" -> summaries.sortedByDescending { it.credits }
@@ -166,7 +165,7 @@ fun HomeScreen(vm: AppViewModel, go: (String) -> Unit) {
                         Column(horizontalAlignment = Alignment.End) {
                             Text("CGPA", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(if (results.isEmpty()) "—" else "%.2f".format(cgpa),
+                                Text(officialCgpa?.let { "%.2f".format(it) } ?: "—",
                                     style = MaterialTheme.typography.headlineSmall,
                                     modifier = if (profile.cgpaHidden) Modifier.blur(10.dp) else Modifier)
                                 IconButton(onClick = { vm.saveProfile(profile.copy(cgpaHidden = !profile.cgpaHidden)) },
@@ -620,7 +619,7 @@ fun ResultScreen(vm: AppViewModel, go: (String) -> Unit) {
     var adding by remember { mutableStateOf(false) }
     val semResults = results.filter { it.semester == sem }
     val sgpa = Logic.cgpa(semResults.map { Triple(it.gradePoint, it.credits, it.semester) })
-    val cgpa = Logic.cgpa(results.map { Triple(it.gradePoint, it.credits, it.semester) })
+    val officialCgpa by vm.officialCgpa.collectAsState()
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -658,7 +657,8 @@ fun ResultScreen(vm: AppViewModel, go: (String) -> Unit) {
                         }
                         Column(Modifier.weight(1f)) {
                             Text("CGPA", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text("%.2f".format(cgpa), style = MaterialTheme.typography.headlineMedium, color = Palette.BrandRedBright)
+                            Text(officialCgpa?.let { "%.2f".format(it) } ?: "—",
+                                style = MaterialTheme.typography.headlineMedium, color = Palette.BrandRedBright)
                         }
                     }
                     // CGPA progression bars

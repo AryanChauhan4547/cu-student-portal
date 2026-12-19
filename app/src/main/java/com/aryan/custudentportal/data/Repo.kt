@@ -23,6 +23,13 @@ data class Profile(
 )
 
 class Prefs(private val context: Context) {
+    private val officialCgpaKey = doublePreferencesKey("lastReportedCuimsCgpa")
+    val officialCgpa: Flow<Double?> = context.ds.data.map { p -> p[officialCgpaKey] }
+    suspend fun saveOfficialCgpa(value: Double) {
+        if (value in 0.0..10.0) context.ds.edit { it[officialCgpaKey] = value }
+    }
+    suspend fun clearOfficialCgpa() = context.ds.edit { it.remove(officialCgpaKey) }
+
     private val cuimsHostKey = stringPreferencesKey("preferredCuimsHost")
     val preferredCuimsHost: Flow<String> = context.ds.data.map { p ->
         if (p[cuimsHostKey] == "uims.cuchd.in") "uims.cuchd.in" else "students.cuchd.in"

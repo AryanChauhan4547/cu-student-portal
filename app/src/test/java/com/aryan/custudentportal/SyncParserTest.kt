@@ -199,4 +199,24 @@ class SyncParserTest {
         assertTrue(r.isEmpty)
         assertEquals("Login", r.pageTitle)
     }
+    @Test fun takesReportedCgpaNotSgpaOrEstimatedGrades() {
+        val r = CuimsParser.parseExtractorJson("""{"page_title":"Semester Result","url":"https://students.cuchd.in/results","text":"SGPA: 9.20\nOverall CGPA: 8.41\nSemester CGPA: 8.12"}""")
+        assertEquals(8.41, r.reportedCgpa!!, 0.0001)
+        assertFalse(r.isEmpty)
+        assertEquals(1, AutoSync.sectionCount(AutoSync.steps.first { it.label == "Result" }, r))
+        assertEquals(r.reportedCgpa, AutoSync.merge(listOf(r, ParseResult()), emptyList()).reportedCgpa)
+    }
+
+    @Test fun acceptsSingleCgpaOnOfficialResultsPage() {
+        val r = CuimsParser.parseExtractorJson("""{"page_title":"Result","url":"https://uims.cuchd.in/result","tables":[[["CGPA","8.72"]]],"text":"SGPA: 9.0"}""")
+        assertEquals(8.72, r.reportedCgpa!!, 0.0001)
+    }
+
+    @Test fun doesNotGuessCgpaFromAmbiguousOrUntrustedData() {
+        val r = CuimsParser.parseExtractorJson("""{"page_title":"Result","url":"https://students.cuchd.in/results","text":"CGPA: 7.8\nCGPA: 8.4\nSGPA: 9.0"}""")
+        assertNull(r.reportedCgpa)
+        assertNull(CuimsParser.parse("Overall CGPA: 9.8").reportedCgpa)
+        assertNull(CuimsParser.parseExtractorJson("""{"page_title":"Result","url":"https://students.cuchd.in.invalid/result","text":"Overall CGPA: 9.9"}""").reportedCgpa)
+        assertNull(CuimsParser.parseExtractorJson("""{"page_title":"Result","url":"https://students.cuchd.in/result","text":"CGPA: 10.75"}""").reportedCgpa)
+    }
 }

@@ -44,6 +44,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val assessments = repo.assessments.state(emptyList())
     val marksSummaries = repo.marksSummaries.state(emptyList())
     val results = repo.results.state(emptyList())
+    val officialCgpa = prefs.officialCgpa.state(null)
+    fun clearOfficialCgpa() = viewModelScope.launch { prefs.clearOfficialCgpa() }
     val lastSync = repo.lastSync.state(null)
     val modules = repo.allModuleItems.state(emptyList())
 
@@ -62,6 +64,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun clearAll() = viewModelScope.launch {
         repo.clearAll()
+        prefs.clearOfficialCgpa()
         prefs.save(profile.value)
         toast("All local data cleared")
     }
@@ -69,6 +72,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun importParsed(r: ParseResult, origin: ImportSource, onDone: (Int) -> Unit = {}) =
         viewModelScope.launch {
             val n = repo.importParsed(r, origin)
+            val cgpa = r.reportedCgpa?.takeIf { origin.verifiedPortal && it in 0.0..10.0 }
+            if (cgpa != null) prefs.saveOfficialCgpa(cgpa)
             // Profile auto-fill: only empty fields, never overwrite user-edited.
             val cur = profile.value
             val p = r.profile
@@ -77,7 +82,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 section = cur.section.ifBlank { p.section }, mentor = cur.mentor.ifBlank { p.mentor },
                 loggedIn = true
             ) else cur.copy(loggedIn = true)
-            if (n > 0 || (p != null && !p.isEmpty)) {
+            if (n > 0 || (p != null && !p.isEmpty) || cgpa != null) {
                 prefs.save(filled)
                 val attendanceCount = if (origin.verifiedPortal) r.attendance.count { it.exactCounts && it.total >= 0 && it.attended in 0..it.total } else 0
                 toast("Sync ho gaya: $attendanceCount attendance subjects, ${r.slots.size} classes, " +
