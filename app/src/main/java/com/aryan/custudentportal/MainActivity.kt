@@ -55,6 +55,26 @@ class MainActivity : ComponentActivity() {
 
 private data class Tab(val route: String, val label: String, val icon: ImageVector)
 
+private val syncRoutes = setOf("sync", "autosync", "resultsync")
+
+private fun needsSecureRoute(route: String): Boolean = route == "login" || route in syncRoutes
+
+/**
+ * A normal fade keeps its outgoing content composed until the exit completes.
+ * Never retain a sign-in surface across this boundary: AppRoot can clear
+ * FLAG_SECURE at the same time, and the sync routes share one retained WebView.
+ */
+@Composable
+internal fun PortalScreenTransition(current: String, content: @Composable (String) -> Unit) {
+    if (needsSecureRoute(current)) {
+        key(current) { content(current) }
+    } else {
+        AnimatedContent(current, transitionSpec = {
+            fadeIn() + slideInHorizontally { it / 12 } togetherWith fadeOut()
+        }, label = "screen") { route -> content(route) }
+    }
+}
+
 @Composable
 fun AppRoot(vm: AppViewModel) {
     val storedProfile by vm.storedProfile.collectAsState()
@@ -98,17 +118,21 @@ fun AppRoot(vm: AppViewModel) {
 
     val localLanding = if (storedProfile?.loggedIn == true) "home" else "login"
     val current = route ?: localLanding
-    val isSync = current in setOf("sync", "autosync", "resultsync")
+    val isSync = current in syncRoutes
     val sec = security
     val showPinSetup = current == "home" && storedProfile?.loggedIn == true &&
         sec != null && !sec.setupPrompted && !sec.pinEnabled
     // Keep sign-in, lock and PIN setup screens out of screenshots.
-    val secureScreen = locked != false || showPinSetup || current == "login" ||
-        isSync || sec?.screenshotBlockAll == true
-    LaunchedEffect(secureScreen) {
-        val window = activity?.window ?: return@LaunchedEffect
-        if (secureScreen) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+    val secureScreen = locked != false || showPinSetup || needsSecureRoute(current) ||
+        sec?.screenshotBlockAll == true
+    SideEffect {
+        val window = activity?.window ?: return@SideEffect
+        val flag = WindowManager.LayoutParams.FLAG_SECURE
+        // Apply after this composition, not from a later coroutine: no
+        // sensitive content from the outgoing route is retained above.
+        if ((window.attributes.flags and flag != 0) != secureScreen) {
+            if (secureScreen) window.addFlags(flag) else window.clearFlags(flag)
+        }
     }
 
     LaunchedEffect(message) {
@@ -232,9 +256,7 @@ fun AppRoot(vm: AppViewModel) {
         }
     ) { padding ->
         Box(Modifier.fillMaxSize().padding(padding).background(MaterialTheme.colorScheme.background)) {
-            AnimatedContent(current, transitionSpec = {
-                fadeIn() + slideInHorizontally { it / 12 } togetherWith fadeOut()
-            }, label = "screen") { r ->
+            PortalScreenTransition(current) { r ->
                 when {
                     r == "login" -> LoginScreen(vm, onCuimsLogin = { route = "sync" })
                     r == "home" -> HomeScreen(vm) { route = it }
