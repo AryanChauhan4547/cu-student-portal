@@ -2,7 +2,9 @@ package com.aryan.custudentportal.data
 
 import androidx.room.*
 
-@Entity(tableName = "subjects", indices = [Index(value = ["code"], unique = true)])
+// A missing portal code is not a shared identity. The database enforces unique
+// reported nonblank codes separately, without conflating code-less subjects.
+@Entity(tableName = "subjects", indices = [Index(value = ["code"])])
 data class Subject(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val name: String,

@@ -73,8 +73,12 @@ class OfficialAttendanceTest {
         repo.importParsed(data, ImportSource.CUIMS_AUTO)
         assertFalse(repo.upsertLocalSubject(Subject(name = "Unrelated", code = "")))
         repo.importJson("""{"subjects":[{"name":"Another subject","code":"","baseAttended":3,"baseTotal":4}]}""")
-        val saved = repo.summaries.first().single()
-        assertEquals("Databases", saved.name)
-        assertEquals(20, saved.attended)
+        val saved = repo.summaries.first()
+        val official = saved.first { it.name == "Databases" }
+        val restored = saved.first { it.name == "Another subject" }
+        assertEquals(20, official.attended)
+        assertTrue(official.hasOfficialAttendance)
+        assertFalse(restored.hasOfficialAttendance)
+        assertEquals(0, restored.attended)
     }
 }

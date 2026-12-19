@@ -53,28 +53,122 @@ import org.json.JSONObject
  * survive navigation inside the app.
  */
 object CuimsWebViewHolder {
+    internal var navigation = CuimsNavigationEpoch()
+        private set
     var webView: WebView? = null
+        set(value) {
+            if (field !== value) {
+                navigation = CuimsNavigationEpoch()
+                lastVerifiedDetailUrl = null
+            }
+            field = value
+        }
     var loadedOnce: Boolean = false
+    // Navigation hint only. A new screen must still observe a fresh official
+    // dashboard; this hint never authenticates a session or permits imports.
+    internal var lastVerifiedDetailUrl: String? = null
 }
+
+/** UI-thread-only state for one retained WebView, not authentication evidence. */
+internal class CuimsNavigationEpoch {
+    data class Stamp(val url: String, val epoch: Long)
+
+    private var epoch = 0L
+    private var startedUrl: String? = null
+    private var committed = false
+
+    fun start(url: String? = null) {
+        epoch++
+        startedUrl = url?.takeIf { CuimsOrigin.host(it) != null }
+        committed = false
+    }
+
+    private fun matches(currentUrl: String?, eventUrl: String?): Boolean =
+        currentUrl == eventUrl && CuimsOrigin.host(eventUrl) != null
+
+    fun commitVisible(currentUrl: String?, eventUrl: String?): Boolean {
+        if (committed || !matches(currentUrl, eventUrl) ||
+            (startedUrl != null && startedUrl != eventUrl)) return false
+        committed = true
+        return true
+    }
+
+    fun isReadyCallback(currentUrl: String?, eventUrl: String?): Boolean =
+        committed && matches(currentUrl, eventUrl)
+
+    fun failLoading(currentUrl: String?, eventUrl: String?): Boolean {
+        if (committed || !matches(currentUrl, eventUrl) ||
+            (startedUrl != null && startedUrl != eventUrl)) return false
+        start()
+        return true
+    }
+
+    fun capture(url: String?): Stamp? =
+        url?.takeIf { committed && CuimsOrigin.host(it) != null }?.let { Stamp(it, epoch) }
+
+    fun isCurrent(stamp: Stamp, currentUrl: String?): Boolean =
+        committed && stamp.epoch == epoch && matches(currentUrl, stamp.url)
+
+    // A click can start a real main-frame navigation before its JS callback
+    // arrives. Preserve that signal, never the discarded document's JS data.
+    fun startedAfter(stamp: Stamp, currentUrl: String?): Boolean =
+        epoch > stamp.epoch && startedUrl != null && CuimsOrigin.host(currentUrl) != null
+}
+
+internal class CuimsEntryRecovery(private val retainedDetailUrl: String? = null) {
+    private var returnedToEntry = false
+
+    /** One automatic return per screen, only from the retained verified detail. */
+    fun entryForRetainedDetail(currentUrl: String?, signals: LoginDetect.Signals): String? {
+        if (returnedToEntry || retainedDetailUrl == null || currentUrl != retainedDetailUrl) return null
+        val entry = entryForRetry(currentUrl, signals) ?: return null
+        returnedToEntry = true
+        return entry
+    }
+
+    companion object {
+        /** Never navigate an active sign-in step, a confirmed dashboard, or a stale probe. */
+        fun entryForRetry(currentUrl: String?, signals: LoginDetect.Signals?): String? {
+            val host = CuimsOrigin.host(currentUrl) ?: return null
+            if (signals == null || signals.url != currentUrl ||
+                LoginDetect.requiresSignIn(signals) || LoginDetect.isLoggedIn(signals)) return null
+            return "https://$host"
+        }
+    }
+}
+
+private fun WebView.capturePortalDocument(): CuimsNavigationEpoch.Stamp? =
+    if (CuimsWebViewHolder.webView === this) CuimsWebViewHolder.navigation.capture(url) else null
+
+private fun WebView.isCurrentPortalDocument(stamp: CuimsNavigationEpoch.Stamp): Boolean =
+    CuimsWebViewHolder.webView === this && CuimsWebViewHolder.navigation.isCurrent(stamp, url)
+
+private data class CuimsJsReply(val value: String? = null, val navigationStarted: Boolean = false)
 
 private fun WebView.evaluatePortalJavascript(
     script: String,
     allowNavigation: Boolean = false,
-    callback: (String?) -> Unit
+    callback: (CuimsJsReply) -> Unit
 ) {
-    val original = url
-    val host = CuimsOrigin.host(original)
-    if (host == null || CuimsWebViewHolder.webView !== this) { callback(null); return }
+    val navigation = CuimsWebViewHolder.navigation
+    val stamp = capturePortalDocument()
+    val host = CuimsOrigin.host(stamp?.url)
+    if (stamp == null || host == null) { callback(CuimsJsReply()); return }
+    val expectedUrl = JSONObject.quote(stamp.url)
     val guarded = """(function(){
         if (window.top !== window || window.location.protocol !== 'https:' ||
             window.location.hostname !== '$host' ||
-            (window.location.port !== '' && window.location.port !== '443')) return null;
+            (window.location.port !== '' && window.location.port !== '443') ||
+            window.location.href !== new URL($expectedUrl).href ||
+            document.readyState === 'loading') return null;
         return (${script.trim()});
     })()"""
     evaluateJavascript(guarded) { raw ->
-        callback(raw.takeIf {
-            CuimsWebViewHolder.webView === this &&
-                (url == original || (allowNavigation && CuimsOrigin.host(url) != null))
+        callback(when {
+            CuimsWebViewHolder.webView !== this || CuimsWebViewHolder.navigation !== navigation -> CuimsJsReply()
+            isCurrentPortalDocument(stamp) -> CuimsJsReply(raw)
+            allowNavigation && navigation.startedAfter(stamp, url) -> CuimsJsReply(navigationStarted = true)
+            else -> CuimsJsReply()
         })
     }
 }
@@ -128,6 +222,7 @@ fun CuimsSyncScreen(vm: AppViewModel, back: () -> Unit, autoStart: Boolean = fal
     var officialChallenge by remember { mutableStateOf(false) }
     var showOfficialStep by remember { mutableStateOf(false) }
     var verifiedSessionHost by remember { mutableStateOf<String?>(null) }
+    var entryRecovery by remember { mutableStateOf(CuimsEntryRecovery()) }
     val showPortalUi = !resultsOnly || officialChallenge || showOfficialStep
     var attemptedUidStep by remember { mutableStateOf(false) }
     var autoTriggered by remember { mutableStateOf(false) }
@@ -141,9 +236,15 @@ fun CuimsSyncScreen(vm: AppViewModel, back: () -> Unit, autoStart: Boolean = fal
             guidedBusy = false
             return
         }
+        val document = wv.capturePortalDocument()
+        if (document == null) {
+            guidedBusy = false
+            return
+        }
         loading = true
-        wv.evaluatePortalJavascript(CuimsParser.EXTRACT_JS) { raw ->
+        wv.evaluatePortalJavascript(CuimsParser.EXTRACT_JS) { reply ->
             scope.launch {
+                val raw = reply.value
                 val parsed = withContext(Dispatchers.Default) {
                     val json = try {
                         if (raw == null || raw == "null") "{}"
@@ -151,8 +252,9 @@ fun CuimsSyncScreen(vm: AppViewModel, back: () -> Unit, autoStart: Boolean = fal
                     } catch (e: Exception) { "{}" }
                     CuimsParser.parseExtractorJson(json)
                 }
-                loading = false
                 guidedBusy = false
+                if (!wv.isCurrentPortalDocument(document)) return@launch
+                loading = false
                 if (parsed.isEmpty) {
                     diag = parsed
                 } else {
@@ -171,8 +273,8 @@ fun CuimsSyncScreen(vm: AppViewModel, back: () -> Unit, autoStart: Boolean = fal
         diag = null
         guidedBusy = true
         pendingTarget = label
-        wv.evaluatePortalJavascript(navClickJs(label.lowercase()), allowNavigation = true) { r ->
-            if (r == null || r.contains("notfound")) {
+        wv.evaluatePortalJavascript(navClickJs(label.lowercase()), allowNavigation = true) { reply ->
+            if (reply.value?.contains("clicked") != true && !reply.navigationStarted) {
                 pendingTarget = null
                 guidedBusy = false
                 vm.toast("$label ka link is page par nahi mila — portal menu (☰) se kholo, phir Sync dabao")
@@ -191,7 +293,8 @@ fun CuimsSyncScreen(vm: AppViewModel, back: () -> Unit, autoStart: Boolean = fal
     suspend fun extractSuspend(): ParseResult {
         val wv = webView ?: return ParseResult()
         val latch = kotlinx.coroutines.CompletableDeferred<String>()
-        wv.evaluatePortalJavascript(CuimsParser.EXTRACT_JS) { raw ->
+        wv.evaluatePortalJavascript(CuimsParser.EXTRACT_JS) { reply ->
+            val raw = reply.value
             val json = try {
                 if (raw == null || raw == "null") "{}"
                 else JSONObject("{\"v\":$raw}").optString("v")
@@ -205,8 +308,8 @@ fun CuimsSyncScreen(vm: AppViewModel, back: () -> Unit, autoStart: Boolean = fal
     suspend fun clickNav(keywords: List<String>, exactOnly: Boolean = false): Boolean {
         val wv = webView ?: return false
         val latch = kotlinx.coroutines.CompletableDeferred<Boolean>()
-        wv.evaluatePortalJavascript(navClickJs(keywords, exactOnly), allowNavigation = true) { r ->
-            latch.complete(r != null && r.contains("clicked"))
+        wv.evaluatePortalJavascript(navClickJs(keywords, exactOnly), allowNavigation = true) { reply ->
+            latch.complete(reply.value?.contains("clicked") == true || reply.navigationStarted)
         }
         return kotlinx.coroutines.withTimeoutOrNull(4000) { latch.await() } ?: false
     }
@@ -214,7 +317,8 @@ fun CuimsSyncScreen(vm: AppViewModel, back: () -> Unit, autoStart: Boolean = fal
     suspend fun probeSignals(): LoginDetect.Signals? {
         val wv = webView ?: return null
         val latch = kotlinx.coroutines.CompletableDeferred<String>()
-        wv.evaluatePortalJavascript(LoginDetect.PROBE_JS) { raw ->
+        wv.evaluatePortalJavascript(LoginDetect.PROBE_JS) { reply ->
+            val raw = reply.value
             val json = try {
                 if (raw == null || raw == "null") "{}"
                 else JSONObject("{\"v\":$raw}").optString("v")
@@ -245,6 +349,12 @@ fun CuimsSyncScreen(vm: AppViewModel, back: () -> Unit, autoStart: Boolean = fal
         kotlinx.coroutines.withTimeoutOrNull(5_000) {
             while (true) {
                 if (!loading) {
+                    val view = webView
+                    val document = view?.capturePortalDocument()
+                    if (view == null || document == null) {
+                        delay(300)
+                        continue
+                    }
                     val before = probeSignals()
                     val host = CuimsOrigin.host(before?.url)
                     if (before == null || host == null || LoginDetect.requiresSignIn(before)) {
@@ -262,9 +372,13 @@ fun CuimsSyncScreen(vm: AppViewModel, back: () -> Unit, autoStart: Boolean = fal
                     val matchesNavigation = !step.navigate || identifiesSection ||
                         (previousUrl != null && previousUrl != before.url)
                     if (after == null || after.url != before.url || LoginDetect.requiresSignIn(after) ||
+                        !view.isCurrentPortalDocument(document) ||
                         !(dashboardConfirmed || knownDetail) || !matchesNavigation) {
                         delay(300)
                         continue
+                    }
+                    if (knownDetail && !dashboardConfirmed) {
+                        CuimsWebViewHolder.lastVerifiedDetailUrl = after.url
                     }
                     if (!candidate.isEmpty) best = if (best.isEmpty || step.label !in setOf("Profile", "Result"))
                         candidate else AutoSync.merge(listOf(best, candidate), emptyList())
@@ -381,7 +495,27 @@ fun CuimsSyncScreen(vm: AppViewModel, back: () -> Unit, autoStart: Boolean = fal
     }
     autoRef.value = { startAutoSync() }
 
+    fun loadPortalEntry(host: String) {
+        val target = "https://$host"
+        val view = webView ?: return
+        if (CuimsOrigin.host(target) != host) return
+        if (autoRunning) autoJob?.cancel()
+        blockedPage = false
+        loading = true
+        portalLoggedIn = false
+        verifiedSessionHost = null
+        officialChallenge = false
+        attemptedUidStep = false
+        autoTriggered = false
+        error = null
+        CuimsWebViewHolder.lastVerifiedDetailUrl = null
+        CuimsWebViewHolder.navigation.start()
+        view.loadUrl(target)
+    }
+
     fun handleSignals(sig: LoginDetect.Signals, triggerAuto: Boolean = true) {
+        val url = webView?.url
+        if (loading || blockedPage || sig.url != url || CuimsOrigin.host(url) == null) return
         if (LoginDetect.requiresSignIn(sig)) {
             if (LoginDetect.isUidStep(sig)) {
                 val uid = vm.profile.value.uid.trim()
@@ -392,6 +526,7 @@ fun CuimsSyncScreen(vm: AppViewModel, back: () -> Unit, autoStart: Boolean = fal
                 }
             } else attemptedUidStep = false
             officialChallenge = true
+            CuimsWebViewHolder.lastVerifiedDetailUrl = null
             verifiedSessionHost = null
             portalLoggedIn = false
             autoTriggered = false
@@ -401,7 +536,15 @@ fun CuimsSyncScreen(vm: AppViewModel, back: () -> Unit, autoStart: Boolean = fal
             }
             return
         }
-        if (!LoginDetect.isLoggedIn(sig)) return
+        if (!LoginDetect.isLoggedIn(sig)) {
+            if (triggerAuto && autoArmed && !autoTriggered && !autoRunning &&
+                !officialChallenge && !showOfficialStep && error == null) {
+                entryRecovery.entryForRetainedDetail(url, sig)
+                    ?.let(CuimsOrigin::host)?.let { loadPortalEntry(it) }
+            }
+            return
+        }
+        CuimsWebViewHolder.lastVerifiedDetailUrl = null
         val justLoggedIn = !portalLoggedIn
         officialChallenge = false
         showOfficialStep = false
@@ -421,10 +564,14 @@ fun CuimsSyncScreen(vm: AppViewModel, back: () -> Unit, autoStart: Boolean = fal
     }
 
     fun onAutoSyncTap() {
-        if (autoRunning) return
+        if (autoRunning || loading || blockedPage) return
         autoArmed = true
         scope.launch {
+            val view = webView ?: return@launch
             val sig = probeSignals()
+            val liveUrl = view.url
+            if (view !== webView || autoRunning || loading || blockedPage ||
+                (sig != null && sig.url != liveUrl)) return@launch
             if (sig != null && LoginDetect.isLoggedIn(sig)) {
                 handleSignals(sig, triggerAuto = false)
                 startAutoSync()
@@ -433,7 +580,11 @@ fun CuimsSyncScreen(vm: AppViewModel, back: () -> Unit, autoStart: Boolean = fal
                 vm.toast("Complete the CUIMS step. Sync will resume automatically.")
             } else {
                 portalLoggedIn = false
-                vm.toast("Could not confirm the CUIMS session yet. Retry or return to saved data.")
+                val entryHost = if (!officialChallenge) {
+                    CuimsEntryRecovery.entryForRetry(liveUrl, sig)?.let(CuimsOrigin::host)
+                } else null
+                if (entryHost != null) loadPortalEntry(entryHost)
+                else vm.toast("Could not confirm the CUIMS session yet. Retry or return to saved data.")
             }
         }
     }
@@ -457,37 +608,47 @@ fun CuimsSyncScreen(vm: AppViewModel, back: () -> Unit, autoStart: Boolean = fal
     LaunchedEffect(webView) {
         if (webView == null) return@LaunchedEffect
         while (true) {
-            if (!blockedPage) probeSignals()?.let { handleSignals(it) }
+            if (!blockedPage && !loading) probeSignals()?.let { handleSignals(it) }
             delay(1000)
         }
     }
 
     fun openPortal(host: String) {
-        val target = "https://$host"
         val view = webView ?: return
-        if (!LoginDetect.shouldOpenHost(view.url, host, blockedPage)) return
-        if (autoRunning) autoJob?.cancel()
-        blockedPage = false
-        portalLoggedIn = false
-        verifiedSessionHost = null
-        officialChallenge = false
-        attemptedUidStep = false
-        autoTriggered = false
-        error = null
-        view.loadUrl(target)
+        if (LoginDetect.shouldOpenHost(view.url, host, blockedPage)) loadPortalEntry(host)
     }
 
     fun retryPortal() {
         val view = webView ?: return
-        if (!blockedPage && CuimsOrigin.host(view.url) != null) {
-            if (resultsOnly) {
-                autoArmed = true
-                autoTriggered = false
-            }
-            error = null
-            view.reload()
-        } else {
+        if (autoRunning) return
+        if (autoStart || resultsOnly) {
+            autoArmed = true
+            autoTriggered = false
+        }
+        if (blockedPage || CuimsOrigin.host(view.url) == null) {
             openPortal(initialHost ?: CuimsOrigin.STUDENTS)
+            return
+        }
+        if (loading) {
+            // Explicit refresh can retry a stalled load; don't infer the page state.
+            CuimsWebViewHolder.navigation.start()
+            view.reload()
+            return
+        }
+        scope.launch {
+            val sig = probeSignals()
+            if (view !== webView || autoRunning || loading || blockedPage ||
+                (sig != null && sig.url != view.url)) return@launch
+            val entryHost = if (!officialChallenge) {
+                CuimsEntryRecovery.entryForRetry(view.url, sig)?.let(CuimsOrigin::host)
+            } else null
+            if (entryHost != null) loadPortalEntry(entryHost)
+            else {
+                error = null
+                loading = true
+                CuimsWebViewHolder.navigation.start()
+                view.reload()
+            }
         }
     }
 
@@ -563,14 +724,24 @@ fun CuimsSyncScreen(vm: AppViewModel, back: () -> Unit, autoStart: Boolean = fal
                     webViewClient = object : WebViewClient() {
 
                         override fun shouldOverrideUrlLoading(v: WebView, request: WebResourceRequest): Boolean {
-                            if (!request.isForMainFrame || CuimsOrigin.host(request.url.toString()) != null) return false
+                            if (!request.isForMainFrame) return false
+                            val target = request.url.toString()
+                            if (CuimsOrigin.host(target) != null) {
+                                if (request.isRedirect && v === CuimsWebViewHolder.webView) {
+                                    CuimsWebViewHolder.navigation.start(target)
+                                    loading = true
+                                }
+                                return false
+                            }
                             error = "Only official CUIMS pages open in this app"
                             return true
                         }
 
                         override fun onPageStarted(v: WebView?, u: String?, f: android.graphics.Bitmap?) {
                             if (v == null || v !== CuimsWebViewHolder.webView) return
+                            CuimsWebViewHolder.navigation.start(u)
                             officialChallenge = false
+                            CuimsWebViewHolder.lastVerifiedDetailUrl = null
                             if (CuimsOrigin.host(u) == null) {
                                 v.stopLoading()
                                 loading = false
@@ -585,24 +756,40 @@ fun CuimsSyncScreen(vm: AppViewModel, back: () -> Unit, autoStart: Boolean = fal
                             loading = true
                             currentUrl = u.orEmpty()
                         }
-                        override fun onPageFinished(v: WebView?, u: String?) {
-                            val host = CuimsOrigin.host(u) ?: return
-                            if (v == null || v !== CuimsWebViewHolder.webView ||
-                                CuimsOrigin.host(v.url) != host || blockedPage) return
+                        private fun documentReady(v: WebView) {
+                            val document = v.capturePortalDocument() ?: return
                             loading = false
-                            currentUrl = v.url.orEmpty()
+                            currentUrl = document.url
                             CookieManager.getInstance().flush()
-                            // Guided sync: user chose a target, we navigated via the
-                            // portal menu — now auto-extract once the page settles.
                             if (pendingTarget != null) {
                                 pendingTarget = null
-                                scope.launch { delay(1500); extractRef.value() }
+                                scope.launch {
+                                    delay(1500)
+                                    if (v.isCurrentPortalDocument(document)) extractRef.value()
+                                }
                             }
-                            // The polling path also covers SPA transitions and retained pages.
+                            // A commit only makes the new document available; its
+                            // visible sign-in/dashboard signals still decide what can sync.
                             scope.launch { probeSignals()?.let { handleSignals(it) } }
                         }
+
+                        override fun onPageCommitVisible(v: WebView?, u: String?) {
+                            if (v == null || v !== CuimsWebViewHolder.webView || blockedPage ||
+                                !CuimsWebViewHolder.navigation.commitVisible(v.url, u)) return
+                            documentReady(v)
+                        }
+
+                        override fun onPageFinished(v: WebView?, u: String?) {
+                            if (v == null || v !== CuimsWebViewHolder.webView || blockedPage ||
+                                !CuimsWebViewHolder.navigation.isReadyCallback(v.url, u)) return
+                            // A late finish (even for the same URL) cannot make
+                            // the previous document readable before a fresh commit.
+                            if (!loading) scope.launch { probeSignals()?.let { handleSignals(it) } }
+                        }
                         override fun onReceivedError(v: WebView?, req: WebResourceRequest?, e: WebResourceError?) {
-                            if (req?.isForMainFrame == true) {
+                            if (v === CuimsWebViewHolder.webView && v != null && req?.isForMainFrame == true &&
+                                CuimsWebViewHolder.navigation.failLoading(v.url, req.url.toString())) {
+                                CuimsWebViewHolder.lastVerifiedDetailUrl = null
                                 loading = false
                                 portalLoggedIn = false
                                 officialChallenge = false
@@ -615,10 +802,11 @@ fun CuimsSyncScreen(vm: AppViewModel, back: () -> Unit, autoStart: Boolean = fal
                     }
                     webView = this
                     if (!CuimsWebViewHolder.loadedOnce || CuimsOrigin.host(this.url) == null) {
-                        loadUrl("https://$initialHost")
+                        loadPortalEntry(initialHost)
                         CuimsWebViewHolder.loadedOnce = true
                     } else {
                         currentUrl = this.url.orEmpty()
+                        entryRecovery = CuimsEntryRecovery(CuimsWebViewHolder.lastVerifiedDetailUrl)
                     }
                 }
             }, update = { view ->
@@ -708,7 +896,7 @@ fun CuimsSyncScreen(vm: AppViewModel, back: () -> Unit, autoStart: Boolean = fal
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
-        Button(onClick = { tapRef.value() }, enabled = !autoRunning,
+        Button(onClick = { tapRef.value() }, enabled = !autoRunning && !loading && !blockedPage,
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).navigationBarsPadding().padding(bottom = 12.dp).height(54.dp), shape = RoundedCornerShape(14.dp)) {
             Icon(Icons.Outlined.Sync, null); Spacer(Modifier.width(8.dp))
             Text(if (resultsOnly) "Retry result sync" else "Sync available data", style = MaterialTheme.typography.labelLarge)

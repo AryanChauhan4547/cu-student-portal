@@ -83,7 +83,7 @@ class OfficialAttendanceHistoryTest {
                 legacy.version = 1
             }
             val db = Room.databaseBuilder(context, PortalDb::class.java, name)
-                .addMigrations(PortalDb.HISTORY_MIGRATION).build()
+                .addMigrations(PortalDb.HISTORY_MIGRATION, PortalDb.SUBJECT_CODE_MIGRATION).build()
             try {
                     val repo = Repo(db)
                     assertEquals(20, repo.summaries.first().single().attended)

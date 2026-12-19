@@ -83,9 +83,56 @@ class Repo(private val db: PortalDb) {
     fun moduleItems(kind: String) = dao.moduleItems(kind)
     val allModuleItems = dao.allModuleItems()
 
-    private suspend fun subjectIdFor(name: String, code: String, source: String): Long? {
-        val existing = (if (code.isNotBlank()) dao.subjectByCode(code) else null) ?: dao.subjectByName(name)
-        if (existing != null) return existing.id
+    private data class SubjectMatch(val existing: Subject? = null, val ambiguous: Boolean = false)
+    private val subjectNameWhitespace = Regex("""\s+""")
+
+    private fun subjectNameKey(name: String): String =
+        name.trim().replace(subjectNameWhitespace, " ").lowercase()
+
+    private fun subjectCodeKey(code: String): String = code.trim().lowercase()
+
+    private fun verifiedSubjectCodesByName(r: ParseResult): Map<String, Set<String>> = sequence {
+        // Conflicting observations are a veto, not authority to create a code.
+        // Only the respective write loop can import its actual coded record.
+        for (row in r.attendance) yield(row.name to row.code)
+        for (row in r.marks) yield(row.subject to row.code)
+        for (row in r.attendanceHistory) yield(row.subjectName to row.subjectCode)
+        for (row in r.results) yield(row.subject to row.code)
+    }.map { (name, code) -> subjectNameKey(name) to subjectCodeKey(code) }
+        .filter { (name, code) -> name.isNotBlank() && code.isNotBlank() }
+        .groupBy({ it.first }, { it.second })
+        .mapValues { (_, codes) -> codes.toSet() }
+
+    // Nonblank code outranks name. An exact, unique blank-code name may be
+    // promoted by verified data, but a different reported code is not a match.
+    // A code-less row must never attach to an arbitrary one of two same names.
+    private suspend fun matchSubject(name: String, code: String, promoteCode: Boolean): SubjectMatch {
+        if (code.isNotEmpty()) {
+            val matches = dao.attendanceSubjectCandidatesByCode(code)
+            if (matches.size > 1) return SubjectMatch(ambiguous = true)
+            matches.singleOrNull()?.let { return SubjectMatch(it) }
+        }
+        if (name.isBlank()) return SubjectMatch(ambiguous = true)
+        val matches = dao.attendanceSubjectCandidatesByName(name)
+        if (code.isEmpty()) return SubjectMatch(matches.singleOrNull(), ambiguous = matches.size > 1)
+        return SubjectMatch(matches.singleOrNull()?.takeIf { promoteCode && it.code.isBlank() })
+    }
+
+    private suspend fun subjectIdFor(
+        rawName: String, rawCode: String, source: String, promoteCode: Boolean = false
+    ): Long? {
+        val name = rawName.trim()
+        val code = rawCode.trim()
+        if (name.isBlank()) return null
+        val match = matchSubject(name, code, promoteCode)
+        if (match.ambiguous) return null
+        val existing = match.existing
+        if (existing != null) {
+            if (code.isNotBlank() && existing.code.isBlank() &&
+                dao.updateSubject(existing.copy(code = code)) != 1
+            ) return null
+            return existing.id
+        }
         return dao.insertSubjectIfMissing(Subject(name = name, code = code, source = source)).takeIf { it > 0 }
     }
 
@@ -93,19 +140,22 @@ class Repo(private val db: PortalDb) {
         val current = if (subject.id == 0L) null else dao.subjectById(subject.id)
         if (subject.id != 0L && current == null) return@withTransaction false
         if (current?.source == OFFICIAL_ATTENDANCE_SOURCE) return@withTransaction false
-        val byCode = dao.subjectByStoredCode(subject.code)
-        val byName = dao.subjectByName(subject.name)
-        if (listOfNotNull(byCode, byName).any { it.id != subject.id }) return@withTransaction false
+        if (current != null && current.source in setOf(ImportSource.CUIMS_AUTO.tag, ImportSource.CUIMS_REVIEWED.tag) &&
+            subjectCodeKey(subject.code) != subjectCodeKey(current.code)
+        ) return@withTransaction false
+        val code = subject.code.trim()
+        val sameCode = if (code.isEmpty()) listOfNotNull(dao.subjectByStoredCode(""))
+            else dao.attendanceSubjectCandidatesByCode(code)
+        val sameName = dao.attendanceSubjectCandidatesByName(subject.name.trim())
+        if ((sameCode + sameName).any { it.id != subject.id }) return@withTransaction false
         val local = subject.copy(
+            name = subject.name.trim(), code = code,
             source = current?.source ?: "manual",
             baseAttended = current?.baseAttended ?: 0,
             baseTotal = current?.baseTotal ?: 0
         )
         if (current == null) dao.insertSubjectIfMissing(local) > 0
-        else {
-            dao.updateSubject(local)
-            true
-        }
+        else dao.updateSubject(local) == 1
     }
 
     suspend fun deleteLocalSubject(id: Long): Boolean = db.withTransaction {
@@ -120,20 +170,31 @@ class Repo(private val db: PortalDb) {
         withContext(Dispatchers.IO) {
             var count = 0
             val source = origin.tag
+            // Preflight the complete verified batch, before an attendance or
+            // marks row can give an ambiguous stored name its first code.
+            val codesByName = if (origin.verifiedPortal) verifiedSubjectCodesByName(r) else emptyMap()
+            fun permitsPromotion(name: String, code: String) =
+                codesByName[subjectNameKey(name)]?.singleOrNull() == subjectCodeKey(code)
             db.withTransaction {
                 for (a in r.attendance.takeIf { origin.verifiedPortal }.orEmpty()) {
                     if (!a.exactCounts || a.total < 0 || a.attended !in 0..a.total) continue
-                    val existing = (if (a.code.isNotBlank()) dao.subjectByCode(a.code) else null) ?: dao.subjectByName(a.name)
+                    val name = a.name.trim()
+                    val code = a.code.trim()
+                    val match = matchSubject(name, code, promoteCode = permitsPromotion(name, code))
+                    if (match.ambiguous) continue
+                    val existing = match.existing
                     if (existing == null) {
-                        val inserted = dao.insertSubjectIfMissing(Subject(name = a.name, code = a.code,
+                        if (name.isBlank()) continue
+                        val inserted = dao.insertSubjectIfMissing(Subject(name = name, code = code,
                             baseAttended = a.attended, baseTotal = a.total, source = OFFICIAL_ATTENDANCE_SOURCE))
                         if (inserted <= 0) continue
                     } else {
-                        dao.updateSubject(existing.copy(
-                            name = a.name.ifBlank { existing.name },
-                            code = a.code.ifBlank { existing.code },
+                        val updated = dao.updateSubject(existing.copy(
+                            name = name.ifBlank { existing.name },
+                            code = existing.code.ifBlank { code },
                             baseAttended = a.attended, baseTotal = a.total, source = OFFICIAL_ATTENDANCE_SOURCE,
                             updatedAt = System.currentTimeMillis()))
+                        if (updated != 1) continue
                     }
                     count++
                 }
@@ -141,9 +202,9 @@ class Repo(private val db: PortalDb) {
                     val dated = mutableListOf<OfficialAttendanceEvent>()
                     for (event in r.attendanceHistory) {
                         val subject = if (event.subjectCode.isNotBlank()) {
-                            dao.attendanceSubjectCandidatesByCode(event.subjectCode).singleOrNull()
+                            dao.attendanceSubjectCandidatesByCode(event.subjectCode.trim()).singleOrNull()
                         } else {
-                            dao.attendanceSubjectCandidatesByName(event.subjectName).singleOrNull()
+                            dao.attendanceSubjectCandidatesByName(event.subjectName.trim()).singleOrNull()
                         } ?: continue
                         if (event.status !in setOf("P", "A", "L", "C", "Q") ||
                             runCatching { java.time.LocalDate.parse(event.date) }.getOrNull()?.toString() != event.date
@@ -165,7 +226,8 @@ class Repo(private val db: PortalDb) {
                     count++
                 }
                 for (m in r.marks) {
-                    val sid = subjectIdFor(m.subject, m.code, source) ?: continue
+                    val sid = subjectIdFor(m.subject, m.code, source,
+                        promoteCode = permitsPromotion(m.subject, m.code)) ?: continue
                     dao.upsertAssessment(Assessment(subjectId = sid, name = m.exam, marks = m.marks,
                         maxMarks = m.maxMarks, source = source))
                     count++
@@ -188,7 +250,8 @@ class Repo(private val db: PortalDb) {
                         date = mi.date, amount = mi.amount, source = moduleSource))
                     count++
                 }
-                dao.insertSyncLog(SyncLog(source = source, detail = "Imported $count records", count = count))
+                if (count > 0) dao.insertSyncLog(SyncLog(source = source,
+                    detail = "Imported $count records", count = count))
             }
             count
         }
@@ -214,15 +277,22 @@ class Repo(private val db: PortalDb) {
     suspend fun exportJson(): String = withContext(Dispatchers.IO) {
         val root = JSONObject(); root.put("app", "cu-student-portal"); root.put("version", 1)
         root.put("exported_at", System.currentTimeMillis())
-        root.put("subjects", JSONArray(dao.subjectsOnce().map { JSONObject().put("name", it.name).put("code", it.code)
+        val subjects = dao.subjectsOnce()
+        root.put("subjects", JSONArray(subjects.map { JSONObject().put("name", it.name).put("code", it.code)
             .put("credits", it.credits).put("teacher", it.teacher).put("leaves", it.leaves)
             .put("baseAttended", it.baseAttended).put("baseTotal", it.baseTotal).put("source", it.source) }))
-        val subjName = dao.subjectsOnce().associate { it.id to it.name }
-        root.put("slots", JSONArray(dao.slotsOnce().map { JSONObject().put("subject", subjName[it.subjectId] ?: "")
-            .put("day", it.dayOfWeek).put("startMin", it.startMin).put("endMin", it.endMin).put("room", it.room)
-            .put("teacher", it.teacher).put("teacherCode", it.teacherCode).put("group", it.groupName).put("type", it.type) }))
-        root.put("assessments", JSONArray(dao.assessmentsOnce().map { JSONObject().put("subject", subjName[it.subjectId] ?: "")
-            .put("name", it.name).put("marks", it.marks).put("maxMarks", it.maxMarks).put("date", it.date) }))
+        val subjectById = subjects.associateBy { it.id }
+        root.put("slots", JSONArray(dao.slotsOnce().map {
+            val subject = subjectById[it.subjectId]
+            JSONObject().put("subject", subject?.name.orEmpty()).put("subjectCode", subject?.code.orEmpty())
+                .put("day", it.dayOfWeek).put("startMin", it.startMin).put("endMin", it.endMin).put("room", it.room)
+                .put("teacher", it.teacher).put("teacherCode", it.teacherCode).put("group", it.groupName).put("type", it.type)
+        }))
+        root.put("assessments", JSONArray(dao.assessmentsOnce().map {
+            val subject = subjectById[it.subjectId]
+            JSONObject().put("subject", subject?.name.orEmpty()).put("subjectCode", subject?.code.orEmpty())
+                .put("name", it.name).put("marks", it.marks).put("maxMarks", it.maxMarks).put("date", it.date)
+        }))
         root.put("results", JSONArray(dao.resultsOnce().map { JSONObject().put("semester", it.semester)
             .put("subjectName", it.subjectName).put("code", it.code).put("grade", it.grade)
             .put("gradePoint", it.gradePoint).put("credits", it.credits) }))
@@ -236,29 +306,37 @@ class Repo(private val db: PortalDb) {
         db.withTransaction {
             val subs = root.optJSONArray("subjects") ?: JSONArray()
             for (i in 0 until subs.length()) { val o = subs.getJSONObject(i)
-                val name = o.optString("name"); if (name.isBlank()) continue
-                val code = o.optString("code")
-                val ex = (if (code.isNotBlank()) dao.subjectByCode(code) else null) ?: dao.subjectByName(name)
-                if (ex?.source == OFFICIAL_ATTENDANCE_SOURCE) continue
-                val s = Subject(id = ex?.id ?: 0, name = name, code = code, credits = o.optInt("credits", 3),
+                val name = o.optString("name").trim(); if (name.isBlank()) continue
+                val code = o.optString("code").trim()
+                // A backup code is input, not proof that a cached name-only
+                // row and its already-synced children belong to that code.
+                val match = matchSubject(name, code, promoteCode = false)
+                if (match.ambiguous) continue
+                val ex = match.existing
+                if (ex != null && ex.source in setOf(OFFICIAL_ATTENDANCE_SOURCE,
+                    ImportSource.CUIMS_AUTO.tag, ImportSource.CUIMS_REVIEWED.tag)
+                ) continue
+                val storedCode = ex?.code?.takeIf { it.isNotBlank() } ?: code
+                val s = Subject(id = ex?.id ?: 0, name = name, code = storedCode, credits = o.optInt("credits", 3),
                     teacher = o.optString("teacher"), leaves = o.optInt("leaves"),
                     baseAttended = o.optInt("baseAttended"), baseTotal = o.optInt("baseTotal"), source = "import")
-                val codeOwner = dao.subjectByStoredCode(code)
-                if (codeOwner != null && codeOwner.id != ex?.id) continue
+                if (storedCode.isNotBlank() &&
+                    dao.attendanceSubjectCandidatesByCode(storedCode.trim()).any { it.id != ex?.id }
+                ) continue
                 if (ex == null) {
                     if (dao.insertSubjectIfMissing(s) <= 0) continue
-                } else dao.updateSubject(s)
+                } else if (dao.updateSubject(s) != 1) continue
                 count++ }
             val slots = root.optJSONArray("slots") ?: JSONArray()
             for (i in 0 until slots.length()) { val o = slots.getJSONObject(i)
-                val sid = subjectIdFor(o.optString("subject"), "", "import") ?: continue
+                val sid = subjectIdFor(o.optString("subject"), o.optString("subjectCode"), "import") ?: continue
                 dao.upsertSlot(Slot(subjectId = sid, dayOfWeek = o.optInt("day", 1), startMin = o.optInt("startMin", 540),
                     endMin = o.optInt("endMin", 590), room = o.optString("room"), teacher = o.optString("teacher"),
                     teacherCode = o.optString("teacherCode"), groupName = o.optString("group"),
                     type = o.optString("type", "Lecture"), source = "import")); count++ }
             val asm = root.optJSONArray("assessments") ?: JSONArray()
             for (i in 0 until asm.length()) { val o = asm.getJSONObject(i)
-                val sid = subjectIdFor(o.optString("subject"), "", "import") ?: continue
+                val sid = subjectIdFor(o.optString("subject"), o.optString("subjectCode"), "import") ?: continue
                 dao.upsertAssessment(Assessment(subjectId = sid, name = o.optString("name", "Exam"),
                     marks = o.optDouble("marks"), maxMarks = o.optDouble("maxMarks", 100.0),
                     date = o.optString("date"), source = "import")); count++ }
@@ -275,7 +353,7 @@ class Repo(private val db: PortalDb) {
                 dao.upsertModuleItem(ModuleItem(kind = o.optString("kind", "notices"), title = o.optString("title"),
                     body = o.optString("body"), date = o.optString("date"), amount = o.optDouble("amount"),
                     paid = o.optDouble("paid"), status = o.optString("status"), source = "import")); count++ }
-            dao.insertSyncLog(SyncLog(source = "import", detail = "JSON import  records", count = count))
+            if (count > 0) dao.insertSyncLog(SyncLog(source = "import", detail = "JSON import $count records", count = count))
         }
         count
     }

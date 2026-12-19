@@ -72,6 +72,12 @@ private fun Iterable<ParsedAttendance>.preferExactCounts(): List<ParsedAttendanc
 }
 data class ParsedSlot(val day: Int, val startMin: Int, val endMin: Int, val subject: String, val room: String, val teacher: String, val group: String, val type: String)
 data class ParsedMark(val subject: String, val code: String, val exam: String, val marks: Double, val maxMarks: Double)
+private fun ParsedMark.sameObservationKey() = Triple(
+    if (code.isNotBlank()) "code:" + code.trim().lowercase() else "name:" + subject.trim().lowercase(),
+    exam.trim().lowercase(),
+    marks to maxMarks
+)
+
 data class ParsedResultRow(val semester: Int, val subject: String, val code: String, val grade: String, val gradePoint: Double, val credits: Int)
 data class ParsedModuleItem(val kind: String, val title: String, val body: String = "",
     val date: String = "", val amount: Double = 0.0)
@@ -143,7 +149,7 @@ object AutoSync {
         val slots = parts.flatMap { it.slots }
             .distinctBy { "${it.day}-${it.startMin}-${it.subject.lowercase()}" }
         val marks = parts.flatMap { it.marks }
-            .distinctBy { "${it.subject.lowercase()}-${it.exam}-${it.marks}/${it.maxMarks}" }
+            .distinctBy { it.sameObservationKey() }
         val results = parts.flatMap { it.results }
             .associateBy { "${it.semester}-${(it.code.ifBlank { it.subject }).lowercase()}" }.values.toList()
         val prof = mergeProfiles(parts.mapNotNull { it.profile })
@@ -664,7 +670,7 @@ object CuimsParser {
             val slots = (structured.slots + fromText.slots)
                 .distinctBy { "${it.day}-${it.startMin}-${it.subject.lowercase()}" }
             val marks = (structured.marks + fromText.marks)
-                .distinctBy { "${it.subject.lowercase()}-${it.exam}-${it.marks}/${it.maxMarks}" }
+                .distinctBy { it.sameObservationKey() }
             val headings = mutableListOf<String>()
             obj.optJSONArray("headings")?.let { h -> for (i in 0 until h.length()) headings += h.optString(i) }
             val pageHay = (obj.optString("page_title") + " " + obj.optString("url") + " " +

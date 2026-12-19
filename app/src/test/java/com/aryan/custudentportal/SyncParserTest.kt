@@ -158,6 +158,20 @@ class SyncParserTest {
         assertEquals("Dr. Example", both.mentor)
     }
 
+    @Test fun exactSameMarksForDifferentOfficialCoursesDoNotCollapse() {
+        val raw = """{
+          "url":"https://students.cuchd.in/marks","page_title":"Marks",
+          "tables":[[["Subject","Course Code","Exam","Marks"],
+            ["Databases","CS-101","MST","18/30"],
+            ["Databases","CS-102","MST","18/30"]]],
+          "text":"Databases CS-101 MST 18/30"
+        }"""
+        val parsed = CuimsParser.parseExtractorJson(raw)
+        assertEquals(setOf("CS-101", "CS-102"), parsed.marks.map { it.code }.toSet())
+        assertEquals(2, parsed.marks.size)
+        assertEquals(2, AutoSync.merge(listOf(parsed, parsed), emptyList()).marks.size)
+    }
+
     @Test fun sectionIdentityUsesVisiblePageContextNotUnrelatedHeadings() {
         val result = AutoSync.steps.first { it.label == "Result" }
         val unrelated = ParseResult(pageTitle = "Dashboard", headings = listOf("Student Profile"))

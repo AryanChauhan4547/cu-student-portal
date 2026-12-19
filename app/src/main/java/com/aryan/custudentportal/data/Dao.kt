@@ -32,7 +32,7 @@ interface PortalDao {
 
     @Insert(onConflict = OnConflictStrategy.IGNORE) suspend fun insertSubjectIfMissing(s: Subject): Long
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun upsertSubject(s: Subject): Long
-    @Update suspend fun updateSubject(s: Subject)
+    @Update suspend fun updateSubject(s: Subject): Int
     @Delete suspend fun deleteSubject(s: Subject)
 
     @Query("SELECT * FROM slots ORDER BY dayOfWeek, startMin")
@@ -52,7 +52,7 @@ interface PortalDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun saveOfficialAttendanceHistory(events: List<OfficialAttendanceEvent>)
 
-    @Query("SELECT * FROM subjects WHERE code = :code COLLATE NOCASE AND code != '' LIMIT 2")
+    @Query("SELECT * FROM subjects WHERE trim(code) = :code COLLATE NOCASE AND trim(code) != '' LIMIT 2")
     suspend fun attendanceSubjectCandidatesByCode(code: String): List<Subject>
 
     @Query("SELECT * FROM subjects WHERE name = :name COLLATE NOCASE LIMIT 2")
