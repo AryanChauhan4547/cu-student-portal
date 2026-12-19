@@ -22,7 +22,9 @@ object LoginDetect {
         val url: String = "",
         val text: String = "",
         /** A password field was seen earlier in this visit and is now gone. */
-        val passwordWasPresent: Boolean = false
+        val passwordWasPresent: Boolean = false,
+        val hasCaptchaField: Boolean = false,
+        val hasUidField: Boolean = false
     )
 
     /** Strong dashboard markers, lowercase. Exact strings seen on the live dashboard. */
@@ -37,26 +39,49 @@ object LoginDetect {
 
     val markers = strongMarkers + menuMarkers
 
-    /** JS probe: returns JSON {pw,url,text}. Reads no input values. */
+    /** Inspect visible controls only; never read values from password, CAPTCHA, or UID inputs. */
     const val PROBE_JS = """
 (function(){
-  var pw=document.querySelector('input[type=password]');
+  var password=false, captcha=false, uid=false;
+  var fields=document.querySelectorAll('input');
+  for(var i=0;i<fields.length;i++){
+    var field=fields[i], css=getComputedStyle(field);
+    if(field.disabled || field.hidden || !field.getClientRects().length ||
+       css.visibility!=='visible' || css.display==='none') continue;
+    var type=(field.type||'').toLowerCase();
+    if(type==='password'){password=true;continue;}
+    if(type!=='text' && type!=='tel' && type!=='number') continue;
+    var attrs=['id','name','placeholder','aria-label'].map(function(k){return field.getAttribute(k)||'';});
+    var label=attrs.join(' ').toLowerCase().replace(/[_.-]+/g,' ');
+    var compact=label.replace(/[^a-z0-9]/g,'');
+    if(compact.indexOf('captcha')>=0 || compact.indexOf('verificationcode')>=0) captcha=true;
+    if(label.indexOf('enter user id')>=0 || label.indexOf('enter userid')>=0 ||
+       label.indexOf('enter uid')>=0 || compact==='userid' || compact==='uid') uid=true;
+  }
   var txt=document.body?document.body.innerText:'';
-  return JSON.stringify({pw:!!pw,url:location.href,text:txt.slice(0,12000)});
+  return JSON.stringify({pw:password,captcha:captcha,uid:uid,url:location.href,text:txt.slice(0,12000)});
 })()
 """
 
-    fun isUidStep(s: Signals): Boolean {
-        val text = s.text.lowercase()
-        return !s.hasPasswordField && !isCaptchaStep(text) &&
-            listOf("enter user id", "enter userid", "enter uid").any { it in text }
-    }
+    private val uidPrompt = Regex("""^(?:enter|type)\s+(?:your\s+)?(?:user\s*id|uid)\s*[:*]?\s*$""", RegexOption.IGNORE_CASE)
+    private val captchaPrompt = Regex(
+        """^(?:(?:enter|type|fill(?:\s+in)?)\s+(?:(?:your|the)\s+)?(?:captcha(?:\s+code)?|verification\s+code)|captcha\s+verification)\s*[:*]?\s*$""",
+        RegexOption.IGNORE_CASE
+    )
 
-    private fun isCaptchaStep(text: String): Boolean =
-        Regex("""\b(?:captcha|verification code)\b""").containsMatchIn(text)
+    fun isUidStep(s: Signals): Boolean = !s.hasPasswordField && !hasCaptcha(s) &&
+        (s.hasUidField || s.text.lineSequence().any { uidPrompt.matches(it.trim()) })
+
+    private fun hasCaptcha(s: Signals): Boolean =
+        s.hasCaptchaField || s.text.lineSequence().any { captchaPrompt.matches(it.trim()) }
 
     fun requiresSignIn(s: Signals): Boolean =
-        s.hasPasswordField || isUidStep(s) || isCaptchaStep(s.text.lowercase())
+        s.hasPasswordField || isUidStep(s) || hasCaptcha(s)
+
+    /** A selected host must not destroy the current trusted page. */
+    internal fun shouldOpenHost(currentUrl: String?, requestedHost: String, blocked: Boolean): Boolean =
+        CuimsOrigin.host("https://$requestedHost") == requestedHost &&
+            (blocked || CuimsOrigin.host(currentUrl) != requestedHost)
 
     fun isLoggedIn(s: Signals): Boolean {
         if (CuimsOrigin.host(s.url) == null || requiresSignIn(s)) return false

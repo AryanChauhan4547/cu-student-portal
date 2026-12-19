@@ -22,6 +22,9 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.aryan.custudentportal.domain.AutoSync
 import com.aryan.custudentportal.data.ImportSource
 import com.aryan.custudentportal.domain.CuimsOrigin
@@ -118,7 +121,9 @@ fun CuimsSyncScreen(vm: AppViewModel, back: () -> Unit, autoStart: Boolean = fal
     var autoStep by remember { mutableStateOf("") }
     var autoDone by remember { mutableStateOf<Set<String>>(emptySet()) }
     var autoUnavailable by remember { mutableStateOf<Set<String>>(emptySet()) }
-    var autoArmed by remember { mutableStateOf(autoStart) }
+    var autoArmed by remember { mutableStateOf(autoStart || !vm.profile.value.loggedIn) }
+    var officialChallenge by remember { mutableStateOf(false) }
+    var attemptedUidStep by remember { mutableStateOf(false) }
     var autoTriggered by remember { mutableStateOf(false) }
     val autoRef = remember { mutableStateOf<() -> Unit>({}) }
     var autoJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
@@ -219,7 +224,9 @@ fun CuimsSyncScreen(vm: AppViewModel, back: () -> Unit, autoStart: Boolean = fal
             LoginDetect.Signals(
                 hasPasswordField = o.optBoolean("pw", false),
                 url = observed,
-                text = o.optString("text", "")
+                text = o.optString("text", ""),
+                hasCaptchaField = o.optBoolean("captcha"),
+                hasUidField = o.optBoolean("uid")
             )
         } catch (e: Exception) { null }
     }
@@ -313,13 +320,27 @@ fun CuimsSyncScreen(vm: AppViewModel, back: () -> Unit, autoStart: Boolean = fal
 
     fun handleSignals(sig: LoginDetect.Signals, triggerAuto: Boolean = true) {
         if (LoginDetect.requiresSignIn(sig)) {
+            if (LoginDetect.isUidStep(sig)) {
+                val uid = vm.profile.value.uid.trim()
+                val view = webView
+                if (sig.hasUidField && !attemptedUidStep && uid.isNotEmpty() && view != null) {
+                    attemptedUidStep = true
+                    view.evaluatePortalJavascript(UidAutofill.script(uid), allowNavigation = true) { }
+                }
+            } else attemptedUidStep = false
+            officialChallenge = true
             portalLoggedIn = false
             autoTriggered = false
-            if (autoRunning) autoJob?.cancel()
+            if (autoRunning) {
+                autoArmed = true
+                autoJob?.cancel()
+            }
             return
         }
         if (!LoginDetect.isLoggedIn(sig)) return
         val justLoggedIn = !portalLoggedIn
+        officialChallenge = false
+        attemptedUidStep = false
         portalLoggedIn = true
         if (justLoggedIn) {
             CookieManager.getInstance().flush()
@@ -327,24 +348,26 @@ fun CuimsSyncScreen(vm: AppViewModel, back: () -> Unit, autoStart: Boolean = fal
         }
         if (!vm.profile.value.loggedIn)
             vm.saveProfile(vm.profile.value.copy(loggedIn = true))
-        if (triggerAuto && !autoTriggered && !autoRunning) {
+        if (triggerAuto && autoArmed && !autoTriggered && !autoRunning) {
             autoTriggered = true
-            if (justLoggedIn) vm.toast("Login ho gaya — Auto Sync shuru ho raha hai")
             startAutoSync()
         }
     }
 
     fun onAutoSyncTap() {
         if (autoRunning) return
+        autoArmed = true
         scope.launch {
             val sig = probeSignals()
             if (sig != null && LoginDetect.isLoggedIn(sig)) {
                 handleSignals(sig, triggerAuto = false)
                 startAutoSync()
+            } else if (sig != null && LoginDetect.requiresSignIn(sig)) {
+                handleSignals(sig, triggerAuto = false)
+                vm.toast("Complete the CUIMS step. Sync will resume automatically.")
             } else {
                 portalLoggedIn = false
-                autoArmed = true
-                vm.toast("Official CUIMS page par login complete karo, phir Sync dabao")
+                vm.toast("Could not confirm the CUIMS session yet. Retry or return to saved data.")
             }
         }
     }
@@ -354,6 +377,17 @@ fun CuimsSyncScreen(vm: AppViewModel, back: () -> Unit, autoStart: Boolean = fal
     // Poll ~1s: SPA dashboard renders after onPageFinished, so one-shot
     // detection missed it. Login (or already-logged-in session) auto-starts
     // sync with no tap; autoTriggered guards double-runs and cancel loops.
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(lifecycle, webView) {
+        val listener = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP && webView != null) {
+                scope.launch(Dispatchers.IO) { CookieManager.getInstance().flush() }
+            }
+        }
+        lifecycle.addObserver(listener)
+        onDispose { lifecycle.removeObserver(listener) }
+    }
+
     LaunchedEffect(webView) {
         if (webView == null) return@LaunchedEffect
         while (true) {
@@ -364,11 +398,13 @@ fun CuimsSyncScreen(vm: AppViewModel, back: () -> Unit, autoStart: Boolean = fal
 
     fun openPortal(host: String) {
         val target = "https://$host"
-        if (CuimsOrigin.host(target) != host) return
         val view = webView ?: return
+        if (!LoginDetect.shouldOpenHost(view.url, host, blockedPage)) return
         if (autoRunning) autoJob?.cancel()
         blockedPage = false
         portalLoggedIn = false
+        officialChallenge = false
+        attemptedUidStep = false
         autoTriggered = false
         error = null
         view.loadUrl(target)
@@ -395,7 +431,7 @@ fun CuimsSyncScreen(vm: AppViewModel, back: () -> Unit, autoStart: Boolean = fal
             Icon(Icons.Outlined.Lock, null, tint = Palette.Green, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(8.dp))
             Column(Modifier.weight(1f)) {
-                Text("Official CUIMS Login", style = MaterialTheme.typography.titleMedium, maxLines = 1)
+                Text("Official CUIMS", style = MaterialTheme.typography.titleMedium, maxLines = 1)
                 Text(
                     (CuimsOrigin.host(currentUrl) ?: initialHost ?: CuimsOrigin.STUDENTS) +
                         " · password app kabhi nahi leta",
@@ -414,23 +450,9 @@ fun CuimsSyncScreen(vm: AppViewModel, back: () -> Unit, autoStart: Boolean = fal
         ) {
             val selectedHost = CuimsOrigin.host(currentUrl) ?: initialHost
             listOf(CuimsOrigin.STUDENTS, CuimsOrigin.LEGACY).forEach { host ->
-                FilterChip(selectedHost == host, {
-                    vm.savePreferredCuimsHost(host)
-                    openPortal(host)
-                }, label = { Text(host, style = MaterialTheme.typography.labelSmall) },
+                FilterChip(selectedHost == host, { openPortal(host) },
+                    label = { Text(host, style = MaterialTheme.typography.labelSmall) },
                     enabled = webView != null, modifier = Modifier.height(32.dp))
-            }
-        }
-        if (portalLoggedIn) {
-            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
-                Text("Login ho gaya ✓ Auto Sync sab data khud le aayega — Profile, Attendance, Timetable, Marks, Result.",
-                    style = MaterialTheme.typography.bodySmall, color = Palette.Green)
-                Spacer(Modifier.height(6.dp))
-                Button(onClick = { tapRef.value() }, enabled = !autoRunning,
-                    modifier = Modifier.fillMaxWidth().height(48.dp), shape = RoundedCornerShape(12.dp)) {
-                    Icon(Icons.Outlined.Sync, null); Spacer(Modifier.width(8.dp))
-                    Text("Auto Sync — sab data ek saath", style = MaterialTheme.typography.labelLarge)
-                }
             }
         }
         if (loading) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp))
@@ -468,7 +490,6 @@ fun CuimsSyncScreen(vm: AppViewModel, back: () -> Unit, autoStart: Boolean = fal
                     CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
                     webChromeClient = WebChromeClient()
                     webViewClient = object : WebViewClient() {
-                        private var uidJob: kotlinx.coroutines.Job? = null
 
                         override fun shouldOverrideUrlLoading(v: WebView, request: WebResourceRequest): Boolean {
                             if (!request.isForMainFrame || CuimsOrigin.host(request.url.toString()) != null) return false
@@ -477,8 +498,8 @@ fun CuimsSyncScreen(vm: AppViewModel, back: () -> Unit, autoStart: Boolean = fal
                         }
 
                         override fun onPageStarted(v: WebView?, u: String?, f: android.graphics.Bitmap?) {
-                            uidJob?.cancel()
                             if (v == null || v !== CuimsWebViewHolder.webView) return
+                            officialChallenge = false
                             if (CuimsOrigin.host(u) == null) {
                                 v.stopLoading()
                                 loading = false
@@ -505,34 +526,17 @@ fun CuimsSyncScreen(vm: AppViewModel, back: () -> Unit, autoStart: Boolean = fal
                                 pendingTarget = null
                                 scope.launch { delay(1500); extractRef.value() }
                             }
-                            // UID saved in-app -> fill ONLY the User Id field and click
-                            // NEXT once, landing directly on password + captcha.
-                            // Password/captcha are never touched; final login is never clicked.
-                            // Login detection also runs on the 1s poll; probe now too.
+                            // The polling path also covers SPA transitions and retained pages.
                             scope.launch { probeSignals()?.let { handleSignals(it) } }
-                            val uid = vm.profile.value.uid.trim()
-                            if (uid.isNotEmpty()) {
-                                uidJob?.cancel()
-                                uidJob = scope.launch {
-                                    for (wait in listOf(0L, 400L, 900L, 1600L, 2500L)) {
-                                        if (wait > 0) delay(wait)
-                                        val sig = probeSignals() ?: continue
-                                        if (LoginDetect.isLoggedIn(sig)) break
-                                        if (!LoginDetect.isUidStep(sig)) continue
-                                        val latch = kotlinx.coroutines.CompletableDeferred<String>()
-                                        v.evaluatePortalJavascript(UidAutofill.script(uid), allowNavigation = true) { r ->
-                                            latch.complete(r?.trim('"') ?: "")
-                                        }
-                                        val status = kotlinx.coroutines.withTimeoutOrNull(2000) { latch.await() }
-                                        if (status in listOf("password", "next", "already")) break
-                                    }
-                                }
-                            }
                         }
                         override fun onReceivedError(v: WebView?, req: WebResourceRequest?, e: WebResourceError?) {
                             if (req?.isForMainFrame == true) {
                                 loading = false
-                                error = e?.description?.toString() ?: "Network error — internet check karo"
+                                portalLoggedIn = false
+                                officialChallenge = false
+                                autoArmed = false
+                                autoJob?.cancel()
+                                error = e?.description?.toString() ?: "Couldn’t reach CUIMS. Saved data hasn’t changed."
                             }
                         }
                     }
@@ -592,7 +596,10 @@ fun CuimsSyncScreen(vm: AppViewModel, back: () -> Unit, autoStart: Boolean = fal
                         Text("Kuch dabana nahi hai — data aate hi app khud Home par le jayegi",
                             style = MaterialTheme.typography.bodySmall, color = Color(0xFFBDBDBD))
                         Spacer(Modifier.height(20.dp))
-                        OutlinedButton(onClick = { autoJob?.cancel() }) {
+                        OutlinedButton(onClick = {
+                            autoArmed = false
+                            autoJob?.cancel()
+                        }) {
                             Text("Cancel", color = Color.White)
                         }
                     }
@@ -600,7 +607,12 @@ fun CuimsSyncScreen(vm: AppViewModel, back: () -> Unit, autoStart: Boolean = fal
             }
         }
         Text(
-            "Login ke baad sab data khud sync hoga — website ghumna nahi padega.",
+            when {
+                officialChallenge -> "Complete the step shown by CUIMS. Your saved data stays available."
+                loading -> "Checking your CUIMS session…"
+                portalLoggedIn -> "CUIMS session active. Sync available records when needed."
+                else -> "Sync waits for a verified CUIMS session."
+            },
             Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -608,7 +620,7 @@ fun CuimsSyncScreen(vm: AppViewModel, back: () -> Unit, autoStart: Boolean = fal
         Button(onClick = { tapRef.value() }, enabled = !autoRunning,
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).navigationBarsPadding().padding(bottom = 12.dp).height(54.dp), shape = RoundedCornerShape(14.dp)) {
             Icon(Icons.Outlined.Sync, null); Spacer(Modifier.width(8.dp))
-            Text("Auto Sync — sab data ek saath", style = MaterialTheme.typography.labelLarge)
+            Text("Sync available data", style = MaterialTheme.typography.labelLarge)
         }
         if (showPaste) {
             Spacer(Modifier.height(12.dp))
@@ -648,7 +660,7 @@ fun CuimsSyncScreen(vm: AppViewModel, back: () -> Unit, autoStart: Boolean = fal
                     if (portalLoggedIn) {
                         Button(onClick = { diag = null; tapRef.value() },
                                 Modifier.fillMaxWidth().height(48.dp), shape = RoundedCornerShape(12.dp)) {
-                                Text("Auto Sync — sab data ek saath", style = MaterialTheme.typography.labelLarge)
+                                Text("Sync available data", style = MaterialTheme.typography.labelLarge)
                             }
                     }
                     Text("Abhi khula page: ${d.pageTitle.ifBlank { "(title nahi mila)" }} (${d.pageType})",

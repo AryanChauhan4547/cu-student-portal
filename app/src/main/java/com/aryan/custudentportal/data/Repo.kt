@@ -57,6 +57,9 @@ class Prefs(private val context: Context) {
         it[booleanPreferencesKey("cgpaHidden")] = p.cgpaHidden
         it[booleanPreferencesKey("loggedIn")] = p.loggedIn
     }
+    suspend fun saveUid(uid: String) = context.ds.edit {
+        it[stringPreferencesKey("uid")] = uid
+    }
     suspend fun savePhotoPath(path: String) = context.ds.edit {
         it[stringPreferencesKey("photo")] = path
     }

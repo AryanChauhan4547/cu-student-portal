@@ -62,6 +62,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun saveProfile(p: Profile) = viewModelScope.launch { prefs.save(p) }
 
+    fun openCuimsWithUid(uid: String, onReady: () -> Unit) = viewModelScope.launch {
+        val normalized = uid.trim()
+        prefs.saveUid(normalized)
+        profile.first { it.uid == normalized }
+        onReady()
+    }
+
     fun chooseStudentPhoto(uri: android.net.Uri) = viewModelScope.launch {
         val path = ProfilePhotoFiles.save(appContext, uri)
         if (path == null) {

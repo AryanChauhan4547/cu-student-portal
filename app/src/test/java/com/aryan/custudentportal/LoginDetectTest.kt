@@ -44,7 +44,8 @@ class LoginDetectTest {
         assertFalse(LoginDetect.isLoggedIn(LoginDetect.Signals(
             hasPasswordField = false,
             url = "https://students.cuchd.in/",
-            text = "Enter User Id NEXT New Registration"
+            text = "Enter User Id\nNEXT\nNew Registration",
+            hasUidField = true
         )))
     }
 
@@ -72,7 +73,8 @@ class LoginDetectTest {
     }
     @Test fun captchaOnAnOfficialPageTakesPriorityOverDashboardLabels() {
         val challenge = LoginDetect.Signals(
-            false, "https://students.cuchd.in/", "Enter CAPTCHA. Dashboard Attendance Timetable")
+            false, "https://students.cuchd.in/", "Enter CAPTCHA\nDashboard Attendance Timetable",
+            hasCaptchaField = true)
         assertTrue(LoginDetect.requiresSignIn(challenge))
         assertFalse(LoginDetect.isLoggedIn(challenge))
         assertFalse(LoginDetect.isUidStep(challenge))
@@ -96,5 +98,33 @@ class LoginDetectTest {
         listOf("https://uims.cuchd.in/", "https://students.cuchd.in:443/").forEach { url ->
             assertTrue(url, LoginDetect.isLoggedIn(LoginDetect.Signals(false, url, dashboardText)))
         }
+    }
+    @Test fun helpTextMentioningCaptchaDoesNotResetVerifiedSession() {
+        val shown = LoginDetect.Signals(false, "https://students.cuchd.in/attendance",
+            dashboardText + "\nIf CAPTCHA or a verification code fails, contact student support.")
+        assertFalse(LoginDetect.requiresSignIn(shown))
+        assertTrue(LoginDetect.isLoggedIn(shown))
+    }
+
+    @Test fun visibleChallengeFieldTakesPriorityEvenWithoutTextPrompt() {
+        val shown = LoginDetect.Signals(false, "https://students.cuchd.in/attendance",
+            dashboardText, hasCaptchaField = true)
+        assertTrue(LoginDetect.requiresSignIn(shown))
+        assertFalse(LoginDetect.isLoggedIn(shown))
+    }
+
+    @Test fun loneOfficialPromptIsRecognizedButUnknownPageDoesNotForceCredentials() {
+        val url = "https://students.cuchd.in/"
+        assertTrue(LoginDetect.requiresSignIn(LoginDetect.Signals(false, url, "Enter the CAPTCHA code")))
+        assertFalse(LoginDetect.requiresSignIn(LoginDetect.Signals(false, url, "Loading…")))
+        assertFalse(LoginDetect.isLoggedIn(LoginDetect.Signals(false, url, "Loading…")))
+    }
+
+    @Test fun selectingSameTrustedPortalDoesNotReloadIt() {
+        val current = "https://students.cuchd.in/dashboard"
+        assertFalse(LoginDetect.shouldOpenHost(current, "students.cuchd.in", blocked = false))
+        assertTrue(LoginDetect.shouldOpenHost(current, "students.cuchd.in", blocked = true))
+        assertTrue(LoginDetect.shouldOpenHost(current, "uims.cuchd.in", blocked = false))
+        assertFalse(LoginDetect.shouldOpenHost(current, "students.cuchd.in.invalid", blocked = false))
     }
 }
