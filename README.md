@@ -1,4 +1,4 @@
-<img src="https://capsule-render.vercel.app/api?type=waving&color=0:1a0000,50:4a0000,100:7f1d1d&height=200&section=header&text=CU%20Student%20Portal&fontSize=52&fontColor=ffffff&animation=fadeIn&fontAlignY=38&desc=Native%20Android%20%C2%B7%20Attendance%20%C2%B7%20Timetable%20%C2%B7%20Marks%20%C2%B7%20Results&descAlignY=58&descSize=18" alt="CU Student Portal banner" width="100%" />
+<img src="assets/banner.png" alt="CU Student Portal banner" width="100%" />
 
 <div align="center">
 <img src="https://skillicons.dev/icons?i=kotlin,androidstudio,git,github&theme=dark" alt="Kotlin, Android Studio, Git and GitHub" />
