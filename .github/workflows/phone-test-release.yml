@@ -46,3 +46,5 @@ jobs:
             --repo 'AryanChauhan4547/cu-student-portal' --target '9a3f532ae05806582359be18f703fdbed2da7b29' --prerelease --latest=false \
             --title 'CU Student Portal v1.6 · Android phone test' \
             --notes-file docs/CUIMS_PHONE_TEST.md
+
+# Start the isolated phone-test release on this fast-forward push.
