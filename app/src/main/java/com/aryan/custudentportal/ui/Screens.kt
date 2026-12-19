@@ -474,7 +474,8 @@ fun MarksScreen(vm: AppViewModel, go: (String) -> Unit) {
                 Text("Portal se auto-sync hua syllabus", style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            itemsIndexed(syllabusItems, key = { _, it -> it.id }) { _, item ->
+            // Module and subject IDs come from different tables.
+            itemsIndexed(syllabusItems, key = { _, it -> "syllabus-" + it.id }) { _, item ->
                 PortalCard(Modifier.fillMaxWidth()) {
                     Text(item.title, style = MaterialTheme.typography.bodyMedium)
                     if (item.body.isNotBlank()) Text(item.body, style = MaterialTheme.typography.bodySmall,
@@ -482,7 +483,7 @@ fun MarksScreen(vm: AppViewModel, go: (String) -> Unit) {
                 }
             }
         }
-        itemsIndexed(marks, key = { _, m -> m.subjectId }) { i, m ->
+        itemsIndexed(marks, key = { _, m -> "marks-" + m.subjectId }) { i, m ->
             Enter(i) {
                 PortalCard(Modifier.fillMaxWidth(), onClick = { expanded = if (expanded == m.subjectId) -1 else m.subjectId }) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
