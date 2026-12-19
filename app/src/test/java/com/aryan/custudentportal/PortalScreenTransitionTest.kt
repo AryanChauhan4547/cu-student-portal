@@ -2,9 +2,11 @@ package com.aryan.custudentportal
 
 import androidx.activity.ComponentActivity
 import androidx.compose.material3.Text
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -20,7 +22,16 @@ class PortalScreenTransitionTest {
 
     @Test fun secureRoutesAreRemovedWithoutWaitingForAnExitAnimation() {
         val route = mutableStateOf("login")
-        compose.setContent { PortalScreenTransition(route.value) { Text(it) } }
+        val composedRoutes = mutableSetOf<String>()
+        compose.setContent {
+            PortalScreenTransition(route.value) { screen ->
+                DisposableEffect(screen) {
+                    composedRoutes.add(screen)
+                    onDispose { composedRoutes.remove(screen) }
+                }
+                Text(screen)
+            }
+        }
         compose.onNodeWithText("login").assertExists()
         compose.mainClock.autoAdvance = false
         try {
@@ -33,6 +44,8 @@ class PortalScreenTransitionTest {
                 compose.mainClock.advanceTimeByFrame()
                 compose.onNodeWithText(previous).assertDoesNotExist()
                 compose.onNodeWithText(next).assertExists()
+                // A screen hidden from accessibility could still own a WebView.
+                compose.runOnIdle { assertEquals(setOf(next), composedRoutes) }
                 previous = next
             }
         } finally {
