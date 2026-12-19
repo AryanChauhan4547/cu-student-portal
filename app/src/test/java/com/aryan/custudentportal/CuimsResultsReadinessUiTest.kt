@@ -45,6 +45,7 @@ class CuimsResultsReadinessUiTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
     private val app get() = ApplicationProvider.getApplicationContext<Application>()
     private lateinit var fake: NoNetworkWebView
+    private lateinit var initialResult: SemesterResult
     private val backCount = AtomicInteger(0)
     private val url = "https://students.cuchd.in/synthetic-result"
 
@@ -79,6 +80,7 @@ class CuimsResultsReadinessUiTest {
             PortalDb.get(app).dao().upsertResult(SemesterResult(
                 semester = 2, subjectName = "Cached result", code = "CACHE-01", grade = "A", gradePoint = 9.0
             ))
+            initialResult = PortalDb.get(app).dao().resultsOnce().single()
             Prefs(app).saveOfficialCgpa(8.35)
         }
         compose.runOnUiThread {
@@ -120,20 +122,27 @@ class CuimsResultsReadinessUiTest {
 
     private fun assertCacheUntouched() = runBlocking {
         val rows = PortalDb.get(app).dao().resultsOnce()
-        assertEquals(1, rows.size)
-        assertEquals("CACHE-01", rows.single().code)
-        assertEquals("A", rows.single().grade)
+        assertEquals(listOf(initialResult), rows)
         assertEquals(8.35, Prefs(app).officialCgpa.first()!!, 0.0)
     }
 
     @Test fun timeoutKeepsCachedResultsAndExplicitRetryGetsANewDeadline() {
         showScreen()
+        // A real main-frame load has started but never commits or finishes.
+        // The fake does not call WebView's load implementation or access a network.
+        compose.runOnUiThread { fake.webViewClient.onPageStarted(fake, url, null) }
+        compose.mainClock.advanceTimeBy(32)
         compose.mainClock.advanceTimeBy(14_000)
         compose.onNodeWithText("Checking CUIMS for your results…").assertIsDisplayed()
         compose.mainClock.advanceTimeBy(1_100)
         compose.onNodeWithText("CUIMS didn’t confirm a session.").assertIsDisplayed()
         compose.onNodeWithText("Any previously saved results and CGPA were kept.").assertIsDisplayed()
+        compose.runOnUiThread {
+            assertEquals("No passive reload before explicit retry", 0, fake.reloadCount)
+            assertTrue("No passive new navigation", fake.loads.isEmpty())
+        }
         compose.onNodeWithText("Retry result sync").assertIsEnabled().performClick()
+        compose.runOnUiThread { assertEquals(1, fake.reloadCount) }
         compose.mainClock.advanceTimeBy(14_000)
         compose.onNodeWithText("Checking CUIMS for your results…").assertIsDisplayed()
         compose.mainClock.advanceTimeBy(1_100)
