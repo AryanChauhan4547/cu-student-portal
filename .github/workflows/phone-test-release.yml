@@ -1,0 +1,48 @@
+name: Build CU Portal phone-test pre-release
+on:
+  push:
+    branches:
+      - 'release/cu-portal-phone-test-9a3f532'
+    paths:
+      - '.github/workflows/phone-test-release.yml'
+
+jobs:
+  publish:
+    if: github.repository == 'AryanChauhan4547/cu-student-portal'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: '9a3f532ae05806582359be18f703fdbed2da7b29'
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Build and test the verified source
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdkmanager 'platforms;android-36' 'build-tools;36.0.0'
+          bash ./gradlew --no-daemon assembleDebug testDebugUnitTest
+          mkdir -p release-output
+          cp app/build/outputs/apk/debug/app-debug.apk release-output/CU-Student-Portal-v1.6-phone-test.apk
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --min-sdk-version 29 release-output/CU-Student-Portal-v1.6-phone-test.apk
+          (cd release-output && sha256sum CU-Student-Portal-v1.6-phone-test.apk > SHA256SUMS.txt)
+      - name: Publish one phone-test pre-release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if gh release view 'v1.6-phone-test-20261219' --repo 'AryanChauhan4547/cu-student-portal' >/dev/null 2>&1; then
+            echo 'The target release already exists; nothing was overwritten.'
+            exit 1
+          fi
+          gh release create 'v1.6-phone-test-20261219' release-output/CU-Student-Portal-v1.6-phone-test.apk release-output/SHA256SUMS.txt \
+            --repo 'AryanChauhan4547/cu-student-portal' --target '9a3f532ae05806582359be18f703fdbed2da7b29' --prerelease --latest=false \
+            --title 'CU Student Portal v1.6 · Android phone test' \
+            --notes-file docs/CUIMS_PHONE_TEST.md
