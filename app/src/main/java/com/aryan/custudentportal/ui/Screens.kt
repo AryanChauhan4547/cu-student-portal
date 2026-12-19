@@ -37,6 +37,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.aryan.custudentportal.data.*
+import com.aryan.custudentportal.domain.ResultEvidence
 import com.aryan.custudentportal.domain.Logic
 import java.time.LocalDate
 import java.time.LocalTime
@@ -618,7 +619,7 @@ fun ResultScreen(vm: AppViewModel, go: (String) -> Unit) {
     var semMenu by remember { mutableStateOf(false) }
     var adding by remember { mutableStateOf(false) }
     val semResults = results.filter { it.semester == sem }
-    val sgpa = Logic.cgpa(semResults.map { Triple(it.gradePoint, it.credits, it.semester) })
+    val sgpa = ResultEvidence.weightedAverage(semResults.map { it.credits to it.gradePoint })
     val officialCgpa by vm.officialCgpa.collectAsState()
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
@@ -661,7 +662,9 @@ fun ResultScreen(vm: AppViewModel, go: (String) -> Unit) {
                     Row {
                         Column(Modifier.weight(1f)) {
                             Text("SGPA", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text("%.2f".format(sgpa), style = MaterialTheme.typography.headlineMedium)
+                            Text(sgpa?.let { "%.2f".format(it) } ?: "Unavailable", style = MaterialTheme.typography.headlineMedium)
+                            if (sgpa != null) Text("Calculated from saved rows", style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Column(Modifier.weight(1f)) {
                             Text("CGPA", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -669,22 +672,22 @@ fun ResultScreen(vm: AppViewModel, go: (String) -> Unit) {
                                 style = MaterialTheme.typography.headlineMedium, color = Palette.BrandRedBright)
                         }
                     }
-                    // CGPA progression bars
+                    // Calculated from saved rows through each semester, not the CUIMS reported CGPA.
                     val bySem = results.groupBy { it.semester }.toSortedMap()
                     if (bySem.size > 1) {
                         Spacer(Modifier.height(16.dp))
-                        Text("Semester grade averages", style = MaterialTheme.typography.labelLarge)
+                        Text("Calculated cumulative averages", style = MaterialTheme.typography.labelLarge)
                         Spacer(Modifier.height(8.dp))
                         Row(Modifier.fillMaxWidth().height(90.dp), horizontalArrangement = Arrangement.spacedBy(12.dp),
                             verticalAlignment = Alignment.Bottom) {
-                            var runCr = 0; var runPts = 0.0
+                            val cumulative = mutableListOf<Pair<Int,Double>>()
                             bySem.forEach { (s, list) ->
-                                runCr += list.sumOf { it.credits }; runPts += list.sumOf { it.gradePoint * it.credits }
-                                val v = if (runCr == 0) 0.0 else runPts / runCr
+                                cumulative += list.map { it.credits to it.gradePoint }
+                                val v = ResultEvidence.weightedAverage(cumulative)
                                 Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                                    Text("%.2f".format(v), style = MaterialTheme.typography.labelSmall)
+                                    Text(v?.let { "%.2f".format(it) } ?: "—", style = MaterialTheme.typography.labelSmall)
                                     Spacer(Modifier.height(4.dp))
-                                    Box(Modifier.fillMaxWidth().height((v / 10 * 60).dp.coerceAtLeast(6.dp))
+                                    if (v != null) Box(Modifier.fillMaxWidth().height((v / 10 * 60).dp.coerceAtLeast(6.dp))
                                         .clip(RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp)).background(Palette.BrandRedBright))
                                     Text("S$s", style = MaterialTheme.typography.labelSmall)
                                 }
@@ -699,12 +702,12 @@ fun ResultScreen(vm: AppViewModel, go: (String) -> Unit) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
                                 Text(r.subjectName, style = MaterialTheme.typography.titleMedium)
-                                Text(listOf(r.code, "${r.credits} Credits").filter { it.isNotBlank() }.joinToString(" · "),
+                                Text(listOf(r.code, if (r.credits >= 0) "${r.credits} Credits" else "Credits not reported").filter { it.isNotBlank() }.joinToString(" · "),
                                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             Column(horizontalAlignment = Alignment.End) {
                                 Text(r.grade.ifBlank { "—" }, style = MaterialTheme.typography.titleLarge, color = Palette.BrandRedBright)
-                                Text("%.1f pts".format(r.gradePoint), style = MaterialTheme.typography.labelMedium)
+                                Text(if (r.gradePoint in 0.0..10.0) "%.1f pts".format(r.gradePoint) else "Points not reported", style = MaterialTheme.typography.labelMedium)
                             }
                             IconButton(onClick = { vm.deleteResult(r) }, Modifier.size(36.dp)) {
                                 Icon(Icons.Outlined.Delete, "Delete", Modifier.size(18.dp), tint = Palette.Red)

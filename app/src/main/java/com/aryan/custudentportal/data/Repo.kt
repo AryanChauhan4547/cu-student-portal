@@ -5,6 +5,7 @@ import androidx.datastore.preferences.core.*
 import androidx.datastore.preferences.preferencesDataStore
 import androidx.room.withTransaction
 import com.aryan.custudentportal.domain.CuimsParser
+import com.aryan.custudentportal.domain.ResultEvidence
 import com.aryan.custudentportal.domain.ParseResult
 import com.aryan.custudentportal.domain.ParsedProfile
 import kotlinx.coroutines.Dispatchers
@@ -219,7 +220,7 @@ class Repo(private val db: PortalDb) {
                 codesByName[subjectNameKey(name)]?.singleOrNull() == subjectCodeKey(code)
             val resultCodesBySemesterName = r.results.mapNotNull { row ->
                 val name = subjectNameKey(row.subject)
-                val code = subjectCodeKey(row.code)
+                val code = subjectCodeKey(ResultEvidence.courseCode(row.code))
                 if (name.isBlank() || code.isBlank()) null else (row.semester to name) to code
             }.groupBy({ it.first }, { it.second }).mapValues { (_, codes) -> codes.toSet() }
             db.withTransaction {
@@ -287,10 +288,11 @@ class Repo(private val db: PortalDb) {
                     if (written > 0) marks += sid to m.exam
                 }
                 for (res in r.results) {
+                    if (res.semester !in ResultEvidence.terms) continue
                     val name = res.subject.trim()
                     if (name.isBlank()) continue
                     val nameKey = subjectNameKey(name)
-                    val code = res.code.trim()
+                    val code = ResultEvidence.courseCode(res.code)
                     val codeKey = subjectCodeKey(code)
                     val semester = dao.resultsForSemester(res.semester)
                     val sameName = semester.filter { subjectNameKey(it.subjectName) == nameKey }
@@ -301,7 +303,7 @@ class Repo(private val db: PortalDb) {
                         it.code.isNotBlank() && subjectNameKey(it.subjectName) == nameKey
                     }
                     val existing = if (codeKey.isNotEmpty()) {
-                        val exact = semester.filter { subjectCodeKey(it.code) == codeKey }
+                        val exact = semester.filter { subjectCodeKey(ResultEvidence.courseCode(it.code)) == codeKey }
                         if (exact.size > 1) continue // Do not choose arbitrarily among legacy duplicates.
                         exact.singleOrNull() ?: sameName.singleOrNull()?.takeIf {
                             origin.verifiedPortal && it.code.isBlank() && !previouslyCodedName &&
@@ -314,6 +316,10 @@ class Repo(private val db: PortalDb) {
                             sameName.any { it.code.isNotBlank() }) continue
                         sameName.singleOrNull()
                     }
+                    // Never attach an older numeric point to a new letter or erase more
+                    // complete stored evidence. A retained row is not a new write receipt.
+                    if (existing != null && ((existing.credits >= 0 && res.credits < 0) ||
+                            (existing.gradePoint in 0.0..10.0 && res.gradePoint !in 0.0..10.0))) continue
                     val written = dao.upsertResult(SemesterResult(
                         id = existing?.id ?: 0, semester = res.semester, subjectName = name,
                         code = existing?.code?.takeIf { it.isNotBlank() } ?: code,
@@ -427,9 +433,13 @@ class Repo(private val db: PortalDb) {
                     date = o.optString("date"), source = "import")); count++ }
             val res = root.optJSONArray("results") ?: JSONArray()
             for (i in 0 until res.length()) { val o = res.getJSONObject(i)
-                dao.upsertResult(SemesterResult(semester = o.optInt("semester", 1), subjectName = o.optString("subjectName"),
-                    code = o.optString("code"), grade = o.optString("grade"), gradePoint = o.optDouble("gradePoint"),
-                    credits = o.optInt("credits", 3), source = "import")); count++ }
+                // Backups may include a deliberately saved local "Current" (0) term.
+                // Preserve explicit local values, but never manufacture term 1 for a missing one.
+                val term = o.optString("semester").trim().toIntOrNull()?.takeIf { it >= 0 } ?: continue
+                dao.upsertResult(SemesterResult(semester = term, subjectName = o.optString("subjectName"),
+                    code = o.optString("code"), grade = o.optString("grade"),
+                    gradePoint = ResultEvidence.points(o.optString("gradePoint")) ?: ResultEvidence.NO_POINTS,
+                    credits = ResultEvidence.credits(o.optString("credits")) ?: ResultEvidence.NO_CREDITS, source = "import")); count++ }
             val mods = root.optJSONArray("modules") ?: JSONArray()
             for (i in 0 until mods.length()) { val o = mods.getJSONObject(i)
                 val kind = o.optString("kind", "notices")

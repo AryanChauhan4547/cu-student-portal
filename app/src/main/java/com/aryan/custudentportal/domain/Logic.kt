@@ -102,7 +102,9 @@ data class ParseResult(
     /** dashboard | attendance | timetable | marks | unknown */
     val pageType: String = "unknown",
     val reportedCgpa: Double? = null,
-    val attendanceHistory: List<ParsedAttendanceEvent> = emptyList()
+    val attendanceHistory: List<ParsedAttendanceEvent> = emptyList(),
+    val resultGaps: Set<String> = emptySet(),
+    val conflictingResultKeys: Set<ResultEvidence.Key> = emptySet()
 ) {
     val isEmpty get() = attendance.isEmpty() && slots.isEmpty() && marks.isEmpty() &&
         results.isEmpty() && moduleItems.isEmpty() && (profile == null || profile.isEmpty) && reportedCgpa == null &&
@@ -150,13 +152,14 @@ object AutoSync {
             .distinctBy { "${it.day}-${it.startMin}-${it.subject.lowercase()}" }
         val marks = parts.flatMap { it.marks }
             .distinctBy { it.sameObservationKey() }
-        val results = parts.flatMap { it.results }
-            .associateBy { "${it.semester}-${(it.code.ifBlank { it.subject }).lowercase()}" }.values.toList()
+        val results = ResultEvidence.merge(parts.flatMap { it.results }, parts.flatMap { it.resultGaps }.toSet(),
+            parts.flatMap { it.conflictingResultKeys }.toSet())
         val prof = mergeProfiles(parts.mapNotNull { it.profile })
         val mods = parts.flatMap { it.moduleItems }
             .distinctBy { "${it.kind}-${it.title.lowercase()}-${it.date}" }
         return ParseResult(
-            attendance = att, slots = slots, marks = marks, results = results,
+            attendance = att, slots = slots, marks = marks, results = results.rows, resultGaps = results.gaps,
+            conflictingResultKeys = results.conflicts,
             moduleItems = mods, profile = prof,
             warnings = (notes + parts.flatMap { it.warnings }).distinct(),
             tablesFound = parts.sumOf { it.tablesFound }, rowsFound = parts.sumOf { it.rowsFound },
@@ -191,6 +194,7 @@ object AutoSync {
         "Result" -> buildList {
             if (r.results.isEmpty()) add("result rows")
             if (r.reportedCgpa == null) add("CGPA")
+            addAll(ResultEvidence.gaps(r))
         }
         else -> if (sectionCount(step, r) > 0) emptyList() else listOf(step.label)
     }
@@ -253,9 +257,6 @@ object CuimsParser {
             low.contains("total") || low.contains("percentage") || low.contains("attendance")
         return subjectWord && attWord
     }
-
-    private val gradePoints = mapOf("O" to 10.0, "A+" to 9.0, "A" to 8.0, "B+" to 7.0,
-        "B" to 6.0, "C" to 5.0, "P" to 4.0, "F" to 0.0)
 
     /** Label-value profile extraction from dashboard/profile visible text. */
     fun parseProfile(text: String): ParsedProfile {
@@ -336,27 +337,17 @@ object CuimsParser {
     fun parse(text: String): ParseResult {
         val att = mutableListOf<ParsedAttendance>(); val slots = mutableListOf<ParsedSlot>()
         val marks = mutableListOf<ParsedMark>(); val warn = mutableListOf<String>()
-        val resultRows = mutableListOf<ParsedResultRow>()
+        val grades = ReportedGradeReader()
         val moduleItems = mutableListOf<ParsedModuleItem>()
         var filtered = 0
         var headerContext = false
-        var resultHeader = false
         var marksHeader = false
-        var currentSem = 0
         for (raw in text.lines()) {
             val line = raw.replace("\t", "  ").trim()
             if (line.length < 4) continue
             val low = line.lowercase()
+            if (grades.accept(ReportedGradeReader.textCells(raw))) continue
             if (isAttendanceHeader(line)) { headerContext = true; continue }
-            // Semester context for result rows: "Semester 1", "Sem-2", "3rd Semester"
-            Regex("""(?i)\b(?:semester|sem)\s*[-:]?\s*(\d{1,2})\b|\b(\d{1,2})(?:st|nd|rd|th)\s+semester\b""")
-                .find(line)?.let { m ->
-                    val s = (m.groupValues[1].ifBlank { m.groupValues[2] }).toIntOrNull()
-                    if (s != null && s in 1..12) currentSem = s
-                }
-            if (low.contains("grade") && (low.contains("subject") || low.contains("course") || low.contains("credit"))) {
-                resultHeader = true; continue
-            }
             if ((low.contains("marks") || low.contains("obtained")) &&
                 (low.contains("subject") || low.contains("course") || low.contains("max"))) {
                 marksHeader = true; continue
@@ -411,36 +402,6 @@ object CuimsParser {
                 if (Regex("""\d""").containsMatchIn(line)) filtered++
                 continue
             }
-            // Result grade row: code + subject + credits + grade (+ grade point).
-            // Strict: needs a course code (or result table headers) and a clean
-            // subject-like name; dashboard garbage never qualifies.
-            var gradeRowDone = false
-            run {
-                val codeM = codeRe.find(line)
-                val gradeM = Regex("""(?<![A-Za-z])(O|A\+|A|B\+|B|C|P|F)(?![A-Za-z])""").findAll(line).lastOrNull()
-                if (gradeM != null && (codeM != null || resultHeader) &&
-                    !Regex("""\d\s*/\s*\d""").containsMatchIn(line) && !line.contains("%") &&
-                    (resultHeader || low.contains("grade") || low.contains("credit"))) {
-                    val code = codeM?.value?.replace(" ", "") ?: ""
-                    val nums = Regex("""\d+(?:\.\d+)?""").findAll(
-                        if (code.isEmpty()) line else line.replace(code, " ")).map { it.value.toDouble() }.toList()
-                    val credits = nums.firstOrNull { it == floor(it) && it in 1.0..6.0 }?.toInt() ?: 3
-                    val gp = nums.firstOrNull { it in 0.0..10.0 && it != credits.toDouble() }
-                        ?: gradePoints[gradeM.value] ?: 0.0
-                    var name = line
-                    if (code.isNotEmpty()) name = name.replace(code, " ")
-                    name = name.replace(Regex("""\d+(?:\.\d+)?"""), " ")
-                        .replace(Regex("""(?i)\b(grade|points?|credits?|semester|sem)\b"""), " ")
-                        .replace(Regex("""(?<![A-Za-z])(O|A\+|A|B\+|B|C|P|F)(?![A-Za-z])"""), " ")
-                        .replace(Regex("""[-–|•·]"""), " ").replace(Regex("""\s+"""), " ").trim()
-                    if (isSubjectLikeName(name)) {
-                        resultRows += ParsedResultRow(
-                            if (currentSem > 0) currentSem else 1, name, code, gradeM.value, gp, credits)
-                        gradeRowDone = true
-                    } else filtered++
-                }
-            }
-            if (gradeRowDone) continue
             // Marks line: a/b pattern
             val frac = Regex("""(\d+(?:\.\d+)?)\s*/\s*(\d+(?:\.\d+)?)""").find(line)
             val code = codeRe.find(line)?.value?.replace(" ", "") ?: ""
@@ -543,11 +504,10 @@ object CuimsParser {
         }
         // dedupe attendance by code/name keeping last
         val attDedup = att.preferExactCounts()
-        val resDedup = resultRows.associateBy {
-            "${it.semester}-${(it.code.ifBlank { it.subject }).lowercase()}" }.values.toList()
+        val res = ResultEvidence.merge(grades.rows, grades.gaps)
         val prof = parseProfile(text).takeIf { !it.isEmpty }
-        return ParseResult(attDedup, slots, marks, resDedup,
-            moduleItems.distinctBy { "${it.kind}-${it.title.lowercase()}-${it.date}" }, prof, warn, filteredCount = filtered)
+        return ParseResult(attDedup, slots, marks, res.rows,
+            moduleItems.distinctBy { "${it.kind}-${it.title.lowercase()}-${it.date}" }, prof, warn, filteredCount = filtered, resultGaps = res.gaps, conflictingResultKeys = res.conflicts)
     }
 
     /** Classify the open portal page from title/url/headings/text markers. */
@@ -631,6 +591,12 @@ object CuimsParser {
             val sb = StringBuilder()
             val profileCellText = StringBuilder()
             var rowsFound = 0
+            val headings = mutableListOf<String>()
+            obj.optJSONArray("headings")?.let { h -> for (i in 0 until h.length()) headings += h.optString(i) }
+            // A bare semester in a sidebar is not a selected result semester.
+            val pageTerm = (headings + obj.optString("page_title")).filter { it.contains("result", ignoreCase = true) }
+                .mapNotNull(ResultEvidence::labeledTerm).distinct().singleOrNull()
+            val gradeTables = mutableListOf<ReportedGradeReader>()
             val tables = obj.optJSONArray("tables")
             val locationLabel = (obj.optString("page_title") + " " + obj.optString("url")).lowercase()
             val historyPage = listOf("history", "detail", "daily", "lecture-wise", "class-wise").any { it in locationLabel } &&
@@ -644,10 +610,13 @@ object CuimsParser {
                     continue
                 }
                 if (historyPage) continue
+                val gradeTable = ReportedGradeReader(pageTerm)
+                gradeTables += gradeTable
                 for (j in 0 until rows.length()) {
                     val cells = rows.optJSONArray(j) ?: continue
                     rowsFound++
                     val parts = (0 until cells.length()).map { cells.optString(it) }
+                    gradeTable.accept(parts)
                     sb.append(parts.joinToString("  ")).append('\n')
                     // Preserve adjacent label/value cells that the flattened text loses.
                     if (parts.size == 2 && parts[0].isNotBlank() && parts[1].isNotBlank()) {
@@ -671,8 +640,6 @@ object CuimsParser {
                 .distinctBy { "${it.day}-${it.startMin}-${it.subject.lowercase()}" }
             val marks = (structured.marks + fromText.marks)
                 .distinctBy { it.sameObservationKey() }
-            val headings = mutableListOf<String>()
-            obj.optJSONArray("headings")?.let { h -> for (i in 0 until h.length()) headings += h.optString(i) }
             val pageHay = (obj.optString("page_title") + " " + obj.optString("url") + " " +
                 headings.joinToString(" ")).lowercase()
             val moduleKind = when {
@@ -698,8 +665,14 @@ object CuimsParser {
             } else emptyList()
             val allMods = (structured.moduleItems + fromText.moduleItems + pageMods)
                 .distinctBy { "${it.kind}-${it.title.lowercase()}-${it.date}" }
-            val resRows = (structured.results + fromText.results)
-                .associateBy { "${it.semester}-${(it.code.ifBlank { it.subject }).lowercase()}" }.values.toList()
+            // Keep table boundaries and empty cells intact. Flattened body text must not
+            // assign a nearby semester or a guessed weight over an actual grade table.
+            val authoritativeTables = gradeTables.filter { it.recognizedTable }
+            val grades = if (authoritativeTables.isNotEmpty()) {
+                ResultEvidence.merge(authoritativeTables.flatMap { it.rows }, authoritativeTables.flatMap { it.gaps }.toSet())
+            } else ResultEvidence.merge(structured.results + fromText.results, structured.resultGaps + fromText.resultGaps,
+                structured.conflictingResultKeys + fromText.conflictingResultKeys)
+            val resRows = grades.rows
             val prof = AutoSync.mergeProfiles(
                 listOfNotNull(fromText.profile, parseProfile(profileCellText.toString()), structured.profile)
             )
@@ -721,7 +694,7 @@ object CuimsParser {
                     obj.optString("page_title"), obj.optString("url"), headings,
                     obj.optString("text"), att.isNotEmpty(), slots.isNotEmpty(), marks.isNotEmpty() || resRows.isNotEmpty()
                 ),
-                reportedCgpa = recentCgpa,
+                reportedCgpa = recentCgpa, resultGaps = grades.gaps, conflictingResultKeys = grades.conflicts,
                 attendanceHistory = if (CuimsOrigin.host(obj.optString("url")) != null) {
                     AttendanceHistoryParser.parse(tables)
                 } else emptyList()

@@ -1,6 +1,7 @@
 package com.aryan.custudentportal.data
 
 import com.aryan.custudentportal.domain.AutoSync
+import com.aryan.custudentportal.domain.ResultEvidence
 import com.aryan.custudentportal.domain.ParseResult
 import com.aryan.custudentportal.domain.ParsedProfile
 
@@ -37,7 +38,7 @@ data class PortalSyncReceipt(
             "Timetable" -> missingRows(step.label, rows.timetable, observed.slots.size)
             "Marks" -> missingRows(step.label, rows.marks, observed.marks.size)
             "Result" -> missingRows("result rows", rows.results, observed.results.size) +
-                (if (reportedCgpaSaved) emptyList() else listOf("CGPA"))
+                (if (reportedCgpaSaved) emptyList() else listOf("CGPA")) + ResultEvidence.gaps(observed)
             else -> {
                 val kind = AutoSync.moduleKinds[step.label] ?: return listOf(step.label)
                 missingRows(step.label, rows.modulesByKind[kind] ?: 0, observed.moduleItems.count { it.kind == kind })

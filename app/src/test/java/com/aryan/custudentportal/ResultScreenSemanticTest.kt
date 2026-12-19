@@ -3,8 +3,10 @@ package com.aryan.custudentportal
 import android.app.Application
 import android.os.Looper
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollToIndex
@@ -84,7 +86,9 @@ class ResultScreenSemanticTest {
     @Test fun newestSemesterShowsBothDistinctCourseGradesAndOfficialCgpa() {
         val vm = showScreen()
         val rows = listOf(
-            ParsedResultRow(2, "Earlier Semester", "OLD-01", "C", 5.0, 3),
+            // Equal to the newer SGPA intentionally: a chart can show the same
+            // number as the header without association to the SGPA label.
+            ParsedResultRow(2, "Earlier Semester", "OLD-01", "B+", 7.5, 3),
             ParsedResultRow(4, "Discrete Mathematics", "DM-101", "A", 9.0, 3),
             ParsedResultRow(4, "Discrete Mathematics", "DM-102", "B", 6.0, 3)
         )
@@ -97,14 +101,18 @@ class ResultScreenSemanticTest {
             vm.results.value.filter { it.semester == 4 }.associate { it.code to it.grade })
         compose.onNodeWithText("Sem 4").assertIsDisplayed()
         compose.onNodeWithText("SGPA").assertIsDisplayed()
-        compose.onNodeWithText("7.50").assertIsDisplayed()
         compose.onNodeWithText("CGPA").assertIsDisplayed()
         compose.onNodeWithText("8.47").assertIsDisplayed()
-        // Check displayed values are under their actual labels, not merely both present.
+        compose.onNodeWithText("Calculated cumulative averages").assertIsDisplayed()
+        // Match the header metric row even when the trend repeats the same number.
+        val cgpaValue = center("8.47")
+        val sgpaValue = compose.onNode(hasText("7.50") and SemanticsMatcher("on the header metric row") {
+            abs(it.boundsInRoot.center.y - cgpaValue.y) < 1f
+        }).assertIsDisplayed().fetchSemanticsNode().boundsInRoot.center
         val sgpaX = center("SGPA").x
         val cgpaX = center("CGPA").x
-        assertTrue("Semester average is not under SGPA", abs(center("7.50").x - sgpaX) < abs(center("7.50").x - cgpaX))
-        assertTrue("Official value is not under CGPA", abs(center("8.47").x - cgpaX) < abs(center("8.47").x - sgpaX))
+        assertTrue("Semester average is not under SGPA", abs(sgpaValue.x - sgpaX) < abs(sgpaValue.x - cgpaX))
+        assertTrue("Official value is not under CGPA", abs(cgpaValue.x - cgpaX) < abs(cgpaValue.x - sgpaX))
         compose.onNodeWithText("Earlier Semester").assertDoesNotExist()
         val visibleResults = vm.results.value.filter { it.semester == 4 }
         val list = compose.onNode(hasScrollToIndexAction())

@@ -406,10 +406,10 @@ fun CuimsSyncScreen(vm: AppViewModel, back: () -> Unit, autoStart: Boolean = fal
                     if (knownDetail && !dashboardConfirmed) {
                         CuimsWebViewHolder.lastVerifiedDetailUrl = after.url
                     }
-                    if (!candidate.isEmpty) best = if (best.isEmpty || step.label !in setOf("Profile", "Result"))
+                    if (!candidate.isEmpty || candidate.resultGaps.isNotEmpty()) best = if ((best.isEmpty && best.resultGaps.isEmpty()) || step.label !in setOf("Profile", "Result"))
                         candidate else AutoSync.merge(listOf(best, candidate), emptyList())
                     if (when (step.label) {
-                        "Result" -> best.results.isNotEmpty() && best.reportedCgpa != null
+                        "Result" -> AutoSync.missingFields(step, best).isEmpty()
                         "Profile" -> candidate.profile?.let { p ->
                             listOf(p.name, p.course, p.section, p.mentor).none { it.isBlank() }
                         } == true
@@ -463,7 +463,7 @@ fun CuimsSyncScreen(vm: AppViewModel, back: () -> Unit, autoStart: Boolean = fal
                         }
                     }
                     val parsed = readSectionWhenReady(step, previousUrl)
-                    if (!parsed.isEmpty) parts += parsed
+                    if (!parsed.isEmpty || parsed.resultGaps.isNotEmpty()) parts += parsed
                     if (step.label == "Profile") {
                         val p = parsed.profile
                         if (p == null || listOf(p.name, p.course, p.section, p.mentor).any { it.isBlank() }) {
@@ -493,7 +493,9 @@ fun CuimsSyncScreen(vm: AppViewModel, back: () -> Unit, autoStart: Boolean = fal
                 if (merged.isEmpty) {
                     // Sirf total fail par dialog — warna koi review screen nahi.
                     if (resultsOnly) {
-                        vm.toast("CUIMS did not return any new results or CGPA. Saved data was kept.")
+                        val why = merged.resultGaps.takeIf { it.isNotEmpty() }?.joinToString()
+                        vm.toast(if (why == null) "CUIMS did not return any new results or CGPA. Saved data was kept."
+                            else "Result sync incomplete: $why. Any previously saved data was kept.")
                         back()
                     } else diag = merged.copy(pageType = "dashboard")
                 } else {

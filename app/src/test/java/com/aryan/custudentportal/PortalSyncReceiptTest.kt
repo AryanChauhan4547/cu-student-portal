@@ -171,4 +171,60 @@ class PortalSyncReceiptTest {
             assertEquals(listOf("Date Sheet"), missing("Date Sheet", receipt, r))
         }
     }
+
+    @Test fun absentTermAndThinnerLaterGradeCannotOverwriteCachedWeightedResult() = runBlocking {
+        withStore { db, repo, prefs ->
+            val complete = result()
+            val base = ParseResult(results = listOf(complete), reportedCgpa = 8.55)
+            assertEquals(1, repo.receipt(base, prefs).rows.results)
+            val originally = db.dao().resultsOnce()
+            val log = repo.lastSync.first()
+            val absentTerm = ParseResult(results = listOf(complete.copy(semester=-1, grade="C", gradePoint=5.0)))
+            assertEquals(0, repo.receipt(absentTerm, prefs).rows.results)
+            val incomplete = ParseResult(results = listOf(complete.copy(grade="B",gradePoint=-1.0,credits=-1)))
+            val rc = repo.receipt(incomplete, prefs)
+            assertEquals(0, rc.rows.results)
+            assertTrue(missing("Result", rc, incomplete).containsAll(listOf("result rows", "credits not reported","grade points not reported")))
+            assertEquals(originally, db.dao().resultsOnce())
+            assertEquals(log, repo.lastSync.first()); assertEquals(8.55, prefs.officialCgpa.first()!!,0.0)
+        }
+    }
+
+    @Test fun newPartialGradeIsStoredWithoutFabricationAndExplicitZeroIsDifferent() = runBlocking {
+        withStore { db, repo, prefs ->
+            val r = ParseResult(results = listOf(
+                result().copy(grade="B",gradePoint=-1.0,credits=-1),
+                result("AUD-02").copy(subject="Audit Seminar", grade="P",gradePoint=0.0,credits=0)
+            ), reportedCgpa=0.0)
+            val receipt = repo.receipt(r,prefs)
+            assertEquals(2,receipt.rows.results); assertTrue(receipt.reportedCgpaSaved)
+            assertEquals(listOf("credits not reported","grade points not reported"),missing("Result",receipt,r))
+            val saved = db.dao().resultsOnce().associateBy { it.code }
+            assertEquals("B", saved.getValue("CS101").grade)
+            assertEquals(-1, saved.getValue("CS101").credits); assertEquals(-1.0,saved.getValue("CS101").gradePoint,0.0)
+            assertEquals(0, saved.getValue("AUD-02").credits); assertEquals(0.0,saved.getValue("AUD-02").gradePoint,0.0)
+            val full = ParseResult(results = listOf(result().copy(grade = "B",gradePoint=6.0,credits=4)))
+            assertEquals(1,repo.receipt(full,prefs).rows.results)
+            assertEquals(4,db.dao().resultsOnce().first { it.code=="CS101" }.credits)
+        }
+    }
+
+    @Test fun backupPreservesMissingWeightsAndNeverCreatesATermForMalformedInput() = runBlocking {
+        withStore { db, repo, _ ->
+            val backup = """{"results":[{"subjectName":"Wrong term","code":"X","grade":"A"},{"semester":0,"subjectName":"Explicit local term","code":"LOCAL","grade":"A","gradePoint":8,"credits":3},{"semester":3,"subjectName":"Grade only","code":"LOW","grade":"B"},{"semester":3,"subjectName":"Zero credit","code":"AUD","grade":"F","gradePoint":0.0,"credits":0}]}"""
+            assertEquals(3, repo.importJson(backup))
+            val before = db.dao().resultsOnce().associateBy { it.code }
+            assertEquals(setOf("LOCAL","LOW","AUD"), before.keys)
+            assertEquals(0, before.getValue("LOCAL").semester)
+            assertEquals(-1, before.getValue("LOW").credits); assertEquals(-1.0,before.getValue("LOW").gradePoint,0.0)
+            val export = repo.exportJson()
+            db.dao().clearResults()
+            assertEquals(3,repo.importJson(export))
+            val restored=db.dao().resultsOnce().associateBy { it.code }
+            for ((code, old) in before) {
+                val new = restored.getValue(code)
+                assertEquals(old.semester,new.semester); assertEquals(old.credits,new.credits); assertEquals(old.gradePoint,new.gradePoint,0.0)
+            }
+        }
+    }
 }
