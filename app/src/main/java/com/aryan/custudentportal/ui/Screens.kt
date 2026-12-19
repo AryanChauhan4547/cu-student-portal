@@ -178,23 +178,25 @@ fun HomeScreen(vm: AppViewModel, go: (String) -> Unit) {
                     }
                     Spacer(Modifier.height(16.dp)); HorizontalDivider(color = MaterialTheme.colorScheme.outline); Spacer(Modifier.height(8.dp))
                     val actions = listOf(
-                        Triple(Icons.Outlined.Mail, "Messages", "module:messages"),
-                        Triple(Icons.Outlined.TrendingUp, "Prediction", "prediction"),
-                        Triple(Icons.Outlined.EventNote, "Date Sheet", "module:datesheet"),
-                        Triple(Icons.Outlined.PersonOff, "Leaves", "module:leaves"),
-                        Triple(Icons.Outlined.Campaign, "Notices", "module:notices"),
-                        Triple(Icons.Outlined.Payments, "Fees", "module:fees"),
-                        Triple(Icons.Outlined.Apartment, "Hostel & Mess", "module:hostel"),
-                        Triple(Icons.Outlined.Badge, "ID Card", "idcard")
+                        Triple(Icons.Outlined.Mail, "Messages", "module:messages") to Color(0xFF2874D0),
+                        Triple(Icons.Outlined.TrendingUp, "Prediction", "prediction") to Color(0xFFCCA018),
+                        Triple(Icons.Outlined.EventNote, "Date Sheet", "module:datesheet") to Color(0xFFC23B48),
+                        Triple(Icons.Outlined.PersonOff, "Leaves", "module:leaves") to Color(0xFFA25AE2),
+                        Triple(Icons.Outlined.Campaign, "Notices", "module:notices") to Color(0xFF79D0FF),
+                        Triple(Icons.Outlined.Payments, "Fees", "module:fees") to Color(0xFF229262),
+                        Triple(Icons.Outlined.Apartment, "Hostel & Mess", "module:hostel") to Color(0xFF3454A1),
+                        Triple(Icons.Outlined.Badge, "ID Card", "idcard") to Color(0xFFFF8E36)
                     )
                     actions.chunked(4).forEach { row ->
                         Row(Modifier.fillMaxWidth()) {
-                            row.forEach { (icon, label, dest) ->
+                            row.forEach { (action, darkTint) ->
+                                val (icon, label, dest) = action
                                 Column(Modifier.weight(1f).clip(RoundedCornerShape(12.dp))
                                     .clickable { go(dest) }.padding(vertical = 12.dp)
                                     .semantics { contentDescription = label },
                                     horizontalAlignment = Alignment.CenterHorizontally) {
-                                    Icon(icon, null, Modifier.size(26.dp), tint = Palette.BrandRedBright)
+                                    Icon(icon, null, Modifier.size(26.dp),
+                                        tint = if (profile.darkTheme) darkTint else Palette.BrandRedBright)
                                     Spacer(Modifier.height(6.dp))
                                     Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 1)
                                 }
@@ -230,17 +232,30 @@ fun HomeScreen(vm: AppViewModel, go: (String) -> Unit) {
             EmptyState("Koi subject nahi hai", "CUIMS sync karo ya manually subject add karo.", "CUIMS Sync") { go("sync") }
         }
         itemsIndexed(sorted, key = { _, s -> s.id }) { i, s ->
-            Enter(i + 1) { SubjectCard(vm, s, records.filter { it.subjectId == s.id }.take(5).map { it.status }) { go("subject:${s.id}") } }
+            Enter(i + 1) {
+                SubjectCard(vm, s, records.filter { it.subjectId == s.id }.take(5).map { it.status },
+                    approvedHomeColors = true) { go("subject:${s.id}") }
+            }
         }
     }
 }
 
 @Composable
-fun SubjectCard(vm: AppViewModel, s: SubjectSummary, lastFive: List<String>, onClick: () -> Unit) {
+fun SubjectCard(
+    vm: AppViewModel, s: SubjectSummary, lastFive: List<String>,
+    approvedHomeColors: Boolean = false, onClick: () -> Unit
+) {
     val profile by vm.profile.collectAsState()
     val target = Logic.targetFor(s.name, s.code, profile.basicTarget, s.targetOverride)
     val canMiss = Logic.canMiss(s.attended, s.total, target)
     val must = Logic.mustAttend(s.attended, s.total, target)
+    val useHomePalette = approvedHomeColors && profile.darkTheme
+    val safeTint = if (useHomePalette) Color(0xFF52BB82) else Palette.Green
+    val ringTint = if (useHomePalette) when (statusColor(s.percent, target)) {
+        Palette.Green -> safeTint
+        Palette.Orange -> Color(0xFFD88C37)
+        else -> Palette.Red
+    } else null
     PortalCard(Modifier.fillMaxWidth(), onClick) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
@@ -251,11 +266,13 @@ fun SubjectCard(vm: AppViewModel, s: SubjectSummary, lastFive: List<String>, onC
                 Spacer(Modifier.height(10.dp))
                 if (s.total == 0) Pill("Attendance data nahi hai", Palette.Orange)
                 else if (must > 0) Pill("Attend next $must classes to reach $target%", Palette.Red)
-                else Pill("Safe to miss $canMiss classes", Palette.Green)
+                else Pill("Safe to miss $canMiss classes", safeTint,
+                    containerColor = if (useHomePalette) Color(0xFF15332C) else safeTint.copy(alpha = 0.16f))
             }
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    PercentRing(s.percent, target)
+                    PercentRing(s.percent, target, arcColor = ringTint,
+                        trackColor = if (useHomePalette) Color(0xFF212121) else null)
                     Spacer(Modifier.width(8.dp))
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         val dots = (lastFive + List(5) { "" }).take(5)

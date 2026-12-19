@@ -46,8 +46,11 @@ fun PortalCard(modifier: Modifier = Modifier, onClick: (() -> Unit)? = null, con
 }
 
 @Composable
-fun Pill(text: String, color: Color, modifier: Modifier = Modifier) {
-    Box(modifier.clip(RoundedCornerShape(50)).background(color.copy(alpha = 0.16f)).padding(horizontal = 10.dp, vertical = 5.dp)) {
+fun Pill(
+    text: String, color: Color, modifier: Modifier = Modifier,
+    containerColor: Color = color.copy(alpha = 0.16f)
+) {
+    Box(modifier.clip(RoundedCornerShape(50)).background(containerColor).padding(horizontal = 10.dp, vertical = 5.dp)) {
         Text(text, color = color, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
     }
 }
@@ -60,10 +63,12 @@ fun statusColor(percent: Double, target: Int): Color = when {
 
 /** Animated attendance ring with target tick. */
 @Composable
-fun PercentRing(percent: Double, target: Int, size: Int = 76) {
+fun PercentRing(
+    percent: Double, target: Int, size: Int = 76, arcColor: Color? = null, trackColor: Color? = null
+) {
     val animated by animateFloatAsState(percent.toFloat(), tween(900, easing = FastOutSlowInEasing), label = "ring")
-    val color = statusColor(percent, target)
-    val track = MaterialTheme.colorScheme.surfaceVariant
+    val color = arcColor ?: statusColor(percent, target)
+    val track = trackColor ?: MaterialTheme.colorScheme.surfaceVariant
     Box(Modifier.size(size.dp).semantics { contentDescription = "Attendance ${percent.toInt()} percent, target $target percent" },
         contentAlignment = Alignment.Center) {
         Canvas(Modifier.fillMaxSize()) {

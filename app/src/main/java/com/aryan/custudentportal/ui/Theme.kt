@@ -14,7 +14,7 @@ import com.aryan.custudentportal.R
 /* Design system: true dark-black interface with deep CU-red accent (original
    palette, no official logos/artwork), warm amber sparingly, semantic green/amber. */
 object Palette {
-    val Ink = Color(0xFF050505); val InkCard = Color(0xFF141414); val InkLine = Color(0xFF2A2A2A)
+    val Ink = Color.Black; val InkCard = Color(0xFF171717); val InkLine = Color(0xFF333333)
     val Paper = Color(0xFFF6F1E7); val PaperCard = Color(0xFFFFFCF4); val PaperLine = Color(0xFFE3D9C6)
     val BrandRed = Color(0xFFB3001B); val BrandRedBright = Color(0xFFF2555A)
     val Amber = Color(0xFFC9A227); val AmberSoft = Color(0xFFE3C878)
