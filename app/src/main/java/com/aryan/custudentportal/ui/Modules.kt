@@ -457,6 +457,7 @@ fun SettingsScreen(vm: AppViewModel, back: () -> Unit, go: (String) -> Unit) {
     var mentor by remember(profile.mentor) { mutableStateOf(profile.mentor) }
     var uid by remember(profile.uid) { mutableStateOf(profile.uid) }
     val context = LocalContext.current
+    val installedVersion = remember(context) { installedAppVersionLabel(context) }
     val scope = rememberCoroutineScope()
     val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri != null) scope.launch {
@@ -530,7 +531,7 @@ fun SettingsScreen(vm: AppViewModel, back: () -> Unit, go: (String) -> Unit) {
         }
         PortalCard(Modifier.fillMaxWidth()) {
             Text("About", style = MaterialTheme.typography.titleLarge); Spacer(Modifier.height(8.dp))
-            Text("CU Student Portal v1.3 — offline-first student companion. Saara data is phone ke local database me rehta hai; sync sirf tumhare CUIMS login session se, tumhare tap par hota hai.",
+            Text("CU Student Portal · $installedVersion. View saved academic records offline. Use CUIMS Sync to refresh.",
                 style = MaterialTheme.typography.bodyMedium)
         }
     }
